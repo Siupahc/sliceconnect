@@ -52,12 +52,20 @@ func (p Profile) Validate() error {
 	if _, err := vpn.ValidateConnection(p.ServerURL, p.Protocol, p.Targets); err != nil {
 		return err
 	}
-	if host := strings.TrimSpace(p.RDPHost); p.LaunchRDP && host != "" {
-		if strings.Contains(host, "/") {
-			return fmt.Errorf("RDP host must be a single host or IPv4 address, not a subnet: %q", host)
-		}
-		if err := vpn.ValidateTarget(host); err != nil {
-			return fmt.Errorf("invalid RDP host: %w", err)
+	if p.LaunchRDP {
+		host := strings.TrimSpace(p.RDPHost)
+		if host != "" {
+			if strings.ContainsAny(host, "/*") || strings.HasPrefix(host, ".") {
+				return fmt.Errorf("RDP host must be a single host or IPv4 address: %q", host)
+			}
+			if err := vpn.ValidateTarget(host); err != nil {
+				return fmt.Errorf("invalid RDP host: %w", err)
+			}
+		} else if strings.TrimSpace(p.RDPFile) == "" && len(p.Targets) > 0 {
+			first := strings.TrimSpace(p.Targets[0])
+			if strings.ContainsAny(first, "/*") || strings.HasPrefix(first, ".") {
+				return errors.New("RDP requires an explicit RDP host, a .rdp file, or a single host as the first target")
+			}
 		}
 	}
 	return nil

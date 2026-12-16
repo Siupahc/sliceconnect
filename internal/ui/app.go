@@ -37,7 +37,7 @@ const (
 // Run starts the Fyne window and system tray loop.
 func Run(version string) error {
 	purgeStaleWebviewDirs()
-	_ = vpn.CleanupHosts()
+	nrptCleanupErr := vpn.CleanupNRPT()
 
 	title := "SliceConnect"
 	if version != "" {
@@ -87,6 +87,14 @@ func Run(version string) error {
 	c.buildUI()
 	c.setupTray()
 	c.loadProfileToForm(0)
+	if nrptCleanupErr != nil {
+		warn := fmt.Sprintf("Failed to clean previous NRPT rules: %v", nrptCleanupErr)
+		if startupWarning == "" {
+			startupWarning = warn
+		} else {
+			startupWarning += "; " + warn
+		}
+	}
 	if startupWarning != "" {
 		c.statusLabel.SetText(startupWarning)
 		c.appendLog(startupWarning)
@@ -118,6 +126,7 @@ type controller struct {
 	urlEntry     *widget.Entry
 	protoSelect  *widget.Select
 	targetsEntry *widget.Entry
+	targetsHint  *widget.Label
 	rdpCheck     *widget.Check
 	rdpHostEntry *widget.Entry
 	rdpFileEntry *widget.Entry
@@ -166,7 +175,14 @@ func (c *controller) buildUI() {
 	c.protoSelect = widget.NewSelect(vpn.ProtocolLabels(), nil)
 
 	c.targetsEntry = widget.NewEntry()
-	c.targetsEntry.SetPlaceHolder("WORKSTATION-01, 10.42.0.0/16")
+	c.targetsEntry.SetPlaceHolder("WORKSTATION-01, *.example.com, 10.42.0.0/16")
+	c.targetsHint = widget.NewLabel("")
+	c.targetsHint.Wrapping = fyne.TextWrapWord
+	c.targetsHint.Importance = widget.LowImportance
+	c.targetsEntry.OnChanged = func(s string) {
+		c.updateTargetsHint(s)
+	}
+	targetsBox := container.NewVBox(c.targetsEntry, c.targetsHint)
 
 	c.rdpHostEntry = widget.NewEntry()
 	c.rdpHostEntry.SetPlaceHolder("RDP host (optional, defaults to first target)")
@@ -192,7 +208,7 @@ func (c *controller) buildUI() {
 		widget.NewFormItem("Profile", c.nameEntry),
 		widget.NewFormItem("VPN Server", c.urlEntry),
 		widget.NewFormItem("Protocol", c.protoSelect),
-		widget.NewFormItem("Targets", c.targetsEntry),
+		widget.NewFormItem("Targets", targetsBox),
 		widget.NewFormItem("Post-connect", c.rdpCheck),
 	)
 
@@ -337,6 +353,7 @@ func (c *controller) loadProfileToForm(idx int) {
 	c.urlEntry.SetText(p.ServerURL)
 	c.protoSelect.SetSelectedIndex(vpn.ProtocolIndex(p.Protocol))
 	c.targetsEntry.SetText(config.FormatTargets(p.Targets))
+	c.updateTargetsHint(c.targetsEntry.Text)
 	c.rdpCheck.SetChecked(p.LaunchRDP)
 	c.rdpHostEntry.SetText(p.RDPHost)
 	c.rdpFileEntry.SetText(p.RDPFile)
@@ -855,6 +872,64 @@ func (c *controller) setFormEditable(editing bool) {
 		setEnabled(w, editing)
 	}
 	setEnabled(c.delBtn, editing && len(c.profiles) > 1)
+}
+
+func (c *controller) updateTargetsHint(raw string) {
+	text, isErr := summarizeTargets(raw)
+	if isErr {
+		c.targetsHint.Importance = widget.DangerImportance
+	} else {
+		c.targetsHint.Importance = widget.LowImportance
+	}
+	c.targetsHint.SetText(text)
+}
+
+func summarizeTargets(raw string) (string, bool) {
+	targets := config.ParseTargets(raw)
+	if len(targets) == 0 {
+		return "Hosts, *.domains (split-DNS), IPs, or CIDRs", false
+	}
+
+	var hosts, domains, ips, subnets int
+	for _, t := range targets {
+		if err := vpn.ValidateTarget(t); err != nil {
+			return err.Error(), true
+		}
+		switch {
+		case strings.HasPrefix(t, "*.") || strings.HasPrefix(t, "."):
+			domains++
+		case strings.Contains(t, "/"):
+			subnets++
+		default:
+			if _, err := netip.ParseAddr(t); err == nil {
+				ips++
+			} else {
+				hosts++
+			}
+		}
+	}
+
+	var parts []string
+	if hosts > 0 {
+		parts = append(parts, pluralCount(hosts, "host", "hosts"))
+	}
+	if domains > 0 {
+		parts = append(parts, pluralCount(domains, "domain", "domains")+" (split-DNS)")
+	}
+	if ips > 0 {
+		parts = append(parts, pluralCount(ips, "IP", "IPs"))
+	}
+	if subnets > 0 {
+		parts = append(parts, pluralCount(subnets, "subnet", "subnets"))
+	}
+	return strings.Join(parts, " | "), false
+}
+
+func pluralCount(n int, singular, plural string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+	return fmt.Sprintf("%d %s", n, plural)
 }
 
 func setEnabled(w fyne.Disableable, enabled bool) {

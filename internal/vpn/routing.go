@@ -16,9 +16,9 @@ import (
 	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 )
 
-// configureWintunInterface configures IPv4 /32, MTU, and disables DAD via WinIPCfg
-// so Wintun is immediately Preferred and routable without installing 0.0.0.0/0.
-func configureWintunInterface(ifIdx int, vpnAddr netip.Addr, mtu int) error {
+// configureWintunInterface configures IPv4 /32, MTU, search domains, and disables DAD via
+// WinIPCfg so Wintun is immediately Preferred and routable without installing 0.0.0.0/0.
+func configureWintunInterface(ifIdx int, vpnAddr netip.Addr, mtu int, searchDomains []string) error {
 	luid, err := winipcfg.LUIDFromIndex(uint32(ifIdx))
 	if err != nil {
 		return err
@@ -35,7 +35,15 @@ func configureWintunInterface(ifIdx int, vpnAddr netip.Addr, mtu int) error {
 	if err := ipif.Set(); err != nil {
 		return err
 	}
-	return luid.SetIPAddressesForFamily(windows.AF_INET, []netip.Prefix{netip.PrefixFrom(vpnAddr, 32)})
+	if err := luid.SetIPAddressesForFamily(windows.AF_INET, []netip.Prefix{netip.PrefixFrom(vpnAddr, 32)}); err != nil {
+		return err
+	}
+	if len(searchDomains) > 0 {
+		if err := luid.SetDNS(windows.AF_INET, nil, searchDomains); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func addRoute(ifIdx int, prefix netip.Prefix) error {
@@ -127,103 +135,134 @@ func protectGatewayRoute(vpnIfIdx int, gateway netip.Addr) (func(), error) {
 	return func() { _ = physLUID.DeleteRoute(gwPrefix, nextHop) }, nil
 }
 
-// installHostnameRoutes temporarily routes VPN DNS servers through Wintun, resolves all
-// hostnames in parallel within a 10s deadline, installs their /32 routes, and cleans up temp DNS routes.
-func installHostnameRoutes(
-	ctx context.Context,
-	ifIdx int,
-	gwAddr netip.Addr,
-	directPrefixes []netip.Prefix,
-	directHosts []string,
-	hostnames []string,
-	dnsServers []netip.Addr,
-	searchDomains []string,
-	logFn func(string),
-) (map[string]string, []hostEntry, int, error) {
-	resolved := make(map[string]string, len(directHosts)+len(hostnames))
-	for _, h := range directHosts {
+type hostnameRoutePlan struct {
+	ifIdx          int
+	gwAddr         netip.Addr
+	directPrefixes []netip.Prefix
+	directHosts    []string
+	hostnames      []string
+	wildcards      []string
+	dnsServers     []netip.Addr
+	searchDomains  []string
+	logFn          func(string)
+}
+
+type hostnameRouteResult struct {
+	resolved       map[string]string
+	namespaces     []string
+	dnsRoutes      []netip.Prefix
+	installedCount int
+}
+
+// installHostnameRoutes adds Wintun /32 routes for VPN DNS servers, resolves static hostnames
+// in parallel within a 10s deadline, installs their /32 routes, and returns the expanded NRPT
+// namespaces (FQDN hostnames plus wildcard domains). Temporary DNS routes are cleaned up if no
+// NRPT namespaces remain.
+func installHostnameRoutes(ctx context.Context, plan hostnameRoutePlan) (hostnameRouteResult, error) {
+	resolved := make(map[string]string, len(plan.directHosts)+len(plan.hostnames))
+	for _, h := range plan.directHosts {
 		resolved[h] = h
 	}
-	if len(hostnames) == 0 {
-		return resolved, nil, 0, nil
+	if len(plan.hostnames) == 0 && len(plan.wildcards) == 0 {
+		return hostnameRouteResult{resolved: resolved}, nil
 	}
-	if len(dnsServers) == 0 {
-		if len(directPrefixes) > 0 {
-			logFn("warning: VPN provided no internal DNS server; skipping hostname targets")
-			return resolved, nil, 0, nil
+	if len(plan.dnsServers) == 0 {
+		if len(plan.directPrefixes) > 0 {
+			plan.logFn("warning: VPN provided no internal DNS server; skipping hostname and wildcard targets")
+			return hostnameRouteResult{resolved: resolved}, nil
 		}
-		return nil, nil, 0, errors.New("no internal DNS server provided by VPN to resolve hostnames")
+		return hostnameRouteResult{}, errors.New("no internal DNS server provided by VPN for hostname/domain targets")
 	}
 
-	logFn(fmt.Sprintf("Resolving %v via VPN DNS %v...", hostnames, dnsServers))
-
-	var tempDNSRoutes []netip.Prefix
-	for _, dnsIP := range dnsServers {
-		if gwAddr.IsValid() && dnsIP == gwAddr {
+	var dnsRoutes []netip.Prefix
+	for _, dnsIP := range plan.dnsServers {
+		if plan.gwAddr.IsValid() && dnsIP == plan.gwAddr {
 			continue
 		}
 		p := netip.PrefixFrom(dnsIP, 32)
-		if err := addRoute(ifIdx, p); err != nil {
-			logFn(fmt.Sprintf("warning: temporary DNS route %s failed: %v", p.String(), err))
+		if err := addRoute(plan.ifIdx, p); err != nil {
+			plan.logFn(fmt.Sprintf("warning: VPN DNS route %s failed: %v", p.String(), err))
 		} else {
-			tempDNSRoutes = append(tempDNSRoutes, p)
+			dnsRoutes = append(dnsRoutes, p)
 		}
 	}
 
-	keep := make(map[netip.Prefix]struct{}, len(directPrefixes)+len(hostnames))
-	for _, p := range directPrefixes {
+	keep := make(map[netip.Prefix]struct{}, len(plan.directPrefixes)+len(plan.hostnames))
+	for _, p := range plan.directPrefixes {
 		keep[p] = struct{}{}
 	}
-	defer func() {
-		for _, p := range tempDNSRoutes {
-			if _, ok := keep[p]; !ok {
-				_ = deleteRoute(ifIdx, p)
-			}
-		}
-	}()
 
-	dnsCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	results := resolveAllHosts(dnsCtx, hostnames, dnsServers, searchDomains)
-
-	var hostEntries []hostEntry
+	namespaces := append([]string(nil), plan.wildcards...)
 	installed := 0
-	for _, res := range results {
-		if res.err != nil {
-			logFn(fmt.Sprintf("warning: DNS lookup failed for %s (%v)", res.host, res.err))
-			continue
-		}
 
-		var firstInstalled string
-		for _, ip := range res.ips {
-			if gwAddr.IsValid() && ip == gwAddr {
-				logFn(fmt.Sprintf("warning: skipping %s (%s) because it matches the VPN gateway", res.host, ip))
+	if len(plan.hostnames) > 0 {
+		plan.logFn(fmt.Sprintf("Resolving %v via VPN DNS %v...", plan.hostnames, plan.dnsServers))
+		dnsCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		results := resolveAllHosts(dnsCtx, plan.hostnames, plan.dnsServers, plan.searchDomains)
+		cancel()
+
+		for _, res := range results {
+			// Register every FQDN (and search-domain expansion for short names) in NRPT even
+			// if the initial lookup failed, so the split-DNS proxy can still resolve it later.
+			switch {
+			case strings.Contains(res.host, "."):
+				namespaces = append(namespaces, res.host)
+			case res.matchedName != "":
+				namespaces = append(namespaces, res.matchedName)
+			default:
+				for _, cand := range buildSearchCandidates(res.host, plan.searchDomains) {
+					if strings.Contains(cand, ".") {
+						namespaces = append(namespaces, cand)
+					}
+				}
+			}
+
+			if res.err != nil {
+				plan.logFn(fmt.Sprintf("warning: DNS lookup failed for %s (%v)", res.host, res.err))
 				continue
 			}
-			p := netip.PrefixFrom(ip, 32)
-			if err := addRoute(ifIdx, p); err != nil {
-				logFn(fmt.Sprintf("warning: failed to add route %s (%v)", p.String(), err))
-				continue
+
+			var firstInstalled string
+			for _, ip := range res.ips {
+				if plan.gwAddr.IsValid() && ip == plan.gwAddr {
+					plan.logFn(fmt.Sprintf("warning: skipping %s (%s) because it matches the VPN gateway", res.host, ip))
+					continue
+				}
+				p := netip.PrefixFrom(ip, 32)
+				if err := addRoute(plan.ifIdx, p); err != nil {
+					plan.logFn(fmt.Sprintf("warning: failed to add route %s (%v)", p.String(), err))
+					continue
+				}
+				keep[p] = struct{}{}
+				installed++
+				if firstInstalled == "" {
+					firstInstalled = ip.String()
+				}
+				plan.logFn(fmt.Sprintf("route added %s (if=%d)", p.String(), plan.ifIdx))
 			}
-			keep[p] = struct{}{}
-			installed++
-			if firstInstalled == "" {
-				firstInstalled = ip.String()
+			if firstInstalled != "" {
+				resolved[res.host] = firstInstalled
+				plan.logFn(fmt.Sprintf("resolved %s -> %s", res.host, firstInstalled))
 			}
-			logFn(fmt.Sprintf("route added %s (if=%d)", p.String(), ifIdx))
-		}
-		if firstInstalled != "" {
-			resolved[res.host] = firstInstalled
-			names := []string{res.host}
-			if res.matchedName != "" && !strings.EqualFold(res.matchedName, res.host) {
-				names = append(names, res.matchedName)
-			}
-			hostEntries = append(hostEntries, hostEntry{IP: firstInstalled, Names: names})
-			logFn(fmt.Sprintf("resolved %s -> %s", res.host, firstInstalled))
 		}
 	}
-	return resolved, hostEntries, installed, nil
+
+	namespaces = expandNRPTNamespaces(namespaces)
+	if len(namespaces) == 0 {
+		for _, p := range dnsRoutes {
+			if _, ok := keep[p]; !ok {
+				_ = deleteRoute(plan.ifIdx, p)
+			}
+		}
+		dnsRoutes = nil
+	}
+
+	return hostnameRouteResult{
+		resolved:       resolved,
+		namespaces:     namespaces,
+		dnsRoutes:      dnsRoutes,
+		installedCount: installed,
+	}, nil
 }
 
 type hostLookupResult struct {
@@ -373,11 +412,15 @@ func queryDNSServer(ctx context.Context, serverAddr string, candidates []string)
 	return dnsServerResult{allNotFound: allNotFound, err: lastErr}
 }
 
-// partitionTargets splits pre-validated targets into direct prefixes, single IPs, and hostnames.
-func partitionTargets(targets []string) (prefixes []netip.Prefix, directHosts []string, hostnames []string) {
+// partitionTargets splits pre-validated targets into direct prefixes, single IPs, hostnames, and wildcard domains.
+func partitionTargets(targets []string) (prefixes []netip.Prefix, directHosts []string, hostnames []string, wildcards []string) {
 	for _, t := range targets {
 		t = strings.TrimSpace(t)
 		if t == "" {
+			continue
+		}
+		if sfx, ok := parseWildcardDomain(t); ok {
+			wildcards = append(wildcards, sfx)
 			continue
 		}
 		if p, err := netip.ParsePrefix(t); err == nil {
@@ -394,7 +437,7 @@ func partitionTargets(targets []string) (prefixes []netip.Prefix, directHosts []
 		}
 		hostnames = append(hostnames, t)
 	}
-	return prefixes, directHosts, hostnames
+	return prefixes, directHosts, hostnames, wildcards
 }
 
 func buildSearchCandidates(host string, searchDomains []string) []string {

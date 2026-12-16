@@ -191,6 +191,7 @@ import (
 	"runtime/cgo"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -254,8 +255,9 @@ type Session struct {
 }
 
 var (
-	loadMu    sync.Mutex
-	dllLoaded bool
+	loadMu        sync.Mutex
+	dllLoaded     bool
+	nextSessionID atomic.Uint64
 )
 
 //export goOCLog
@@ -418,12 +420,12 @@ func StartTunnel(ctx context.Context, req StartRequest, onEvent func(TunnelEvent
 		teardown()
 		return nil, err
 	}
-	if err := configureWintunInterface(cfg.ifIdx, cfg.vpnAddr, cfg.mtu); err != nil {
+	if err := configureWintunInterface(cfg.ifIdx, cfg.vpnAddr, cfg.mtu, cfg.searchDomains); err != nil {
 		teardown()
 		return nil, fmt.Errorf("configure wintun interface: %w", err)
 	}
 
-	directPrefixes, directHosts, hostnames := partitionTargets(req.Targets)
+	directPrefixes, directHosts, hostnames, wildcards := partitionTargets(req.Targets)
 	directPrefixes = dedupePrefixes(directPrefixes)
 
 	// Protect the public VPN gateway with a /32 physical route if any target prefix covers it.
@@ -445,12 +447,18 @@ func StartTunnel(ctx context.Context, req StartRequest, onEvent func(TunnelEvent
 		logFn(fmt.Sprintf("route added %s (if=%d)", p.String(), cfg.ifIdx))
 	}
 
+	sessionID := fmt.Sprintf("%d", nextSessionID.Add(1))
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	sess := &Session{
 		cmd:    cmd,
 		cancel: cancelRun,
 		done:   make(chan struct{}),
 	}
+
+	var (
+		proxyMu  sync.Mutex
+		dnsProxy *splitDNSProxy
+	)
 
 	// Start OpenConnect's packet loop before resolving internal hostnames over the tunnel.
 	go func() {
@@ -460,9 +468,16 @@ func StartTunnel(ctx context.Context, req StartRequest, onEvent func(TunnelEvent
 		unexpected := runCtx.Err() == nil
 		cancelRun()
 
-		// Complete hosts, route, and Wintun cleanup before notifying UI/Quit via EventDisconnected.
-		if err := CleanupHosts(); err != nil {
-			logFn("warning: failed to clean Windows hosts file: " + err.Error())
+		// Remove NRPT rules before closing the local proxy so Dnscache does not hit a dead port.
+		if err := cleanupSessionNRPT(sessionID); err != nil {
+			logFn("warning: failed to clean Windows NRPT rules: " + err.Error())
+		}
+		proxyMu.Lock()
+		p := dnsProxy
+		dnsProxy = nil
+		proxyMu.Unlock()
+		if p != nil {
+			p.Close()
 		}
 		if gwCleanup != nil {
 			gwCleanup()
@@ -477,19 +492,19 @@ func StartTunnel(ctx context.Context, req StartRequest, onEvent func(TunnelEvent
 		onEvent(TunnelEvent{Type: EventDisconnected})
 	}()
 
-	// Resolve hostnames in parallel and install /32 routes on the live tunnel.
+	// Resolve hostnames, install /32 routes, and start local NRPT split-DNS proxy if needed.
 	go func() {
-		resolved, hostEntries, installedCount, err := installHostnameRoutes(
-			runCtx,
-			cfg.ifIdx,
-			cfg.gwAddr,
-			directPrefixes,
-			directHosts,
-			hostnames,
-			cfg.dnsServers,
-			cfg.searchDomains,
-			logFn,
-		)
+		res, err := installHostnameRoutes(runCtx, hostnameRoutePlan{
+			ifIdx:          cfg.ifIdx,
+			gwAddr:         cfg.gwAddr,
+			directPrefixes: directPrefixes,
+			directHosts:    directHosts,
+			hostnames:      hostnames,
+			wildcards:      wildcards,
+			dnsServers:     cfg.dnsServers,
+			searchDomains:  cfg.searchDomains,
+			logFn:          logFn,
+		})
 		if runCtx.Err() != nil {
 			return
 		}
@@ -498,26 +513,80 @@ func StartTunnel(ctx context.Context, req StartRequest, onEvent func(TunnelEvent
 			sess.Stop()
 			return
 		}
-		if len(directPrefixes) == 0 && installedCount == 0 {
+		if len(directPrefixes) == 0 && res.installedCount == 0 && len(wildcards) == 0 {
 			onEvent(TunnelEvent{Type: EventError, Message: "no target routes could be resolved or installed"})
 			sess.Stop()
 			return
 		}
-		if len(hostEntries) > 0 {
-			if wrote, hostsErr := applyHostsEntriesIf(hostEntries, func() bool { return runCtx.Err() == nil }); hostsErr != nil {
-				logFn("warning: failed to update Windows hosts file: " + hostsErr.Error())
-			} else if wrote {
-				logFn(fmt.Sprintf("hosts entries added (%d)", len(hostEntries)))
+
+		if len(res.namespaces) > 0 {
+			p, dnsErr := startSplitDNS(runCtx, sessionID, cfg, res.namespaces, logFn)
+			if dnsErr != nil {
+				if len(directPrefixes) == 0 && res.installedCount == 0 {
+					onEvent(TunnelEvent{Type: EventError, Message: dnsErr.Error()})
+					sess.Stop()
+					return
+				}
+				logFn("warning: " + dnsErr.Error())
+			} else if p != nil {
+				proxyMu.Lock()
+				if runCtx.Err() != nil {
+					proxyMu.Unlock()
+					_ = cleanupSessionNRPT(sessionID)
+					p.Close()
+					return
+				}
+				dnsProxy = p
+				proxyMu.Unlock()
 			}
+		}
+
+		if runCtx.Err() != nil {
+			return
 		}
 		onEvent(TunnelEvent{
 			Type:     EventConnected,
 			VPNIP:    cfg.vpnAddr.String(),
-			Resolved: resolved,
+			Resolved: res.resolved,
 		})
 	}()
 
 	return sess, nil
+}
+
+func startSplitDNS(
+	ctx context.Context,
+	sessionID string,
+	cfg tunnelConfig,
+	namespaces []string,
+	logFn func(string),
+) (*splitDNSProxy, error) {
+	p, err := startSplitDNSProxy(
+		ctx,
+		nil,
+		dnsEndpoints(cfg.dnsServers),
+		namespaces,
+		cfg.gwAddr,
+		func(ip netip.Addr) error {
+			return addRoute(cfg.ifIdx, netip.PrefixFrom(ip, 32))
+		},
+		logFn,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("split-DNS proxy unavailable: %w", err)
+	}
+
+	n, err := applyNRPTRulesIf(sessionID, p.ListenIP(), namespaces, func() bool { return ctx.Err() == nil })
+	if err != nil {
+		p.Close()
+		return nil, fmt.Errorf("register Windows NRPT rules: %w", err)
+	}
+	if n == 0 {
+		p.Close()
+		return nil, nil
+	}
+	logFn(fmt.Sprintf("split-DNS active via %s for %v", p.ListenIP(), namespaces))
+	return p, nil
 }
 
 type tunnelConfig struct {

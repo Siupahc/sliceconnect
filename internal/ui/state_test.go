@@ -124,3 +124,22 @@ func TestPickRDPTarget(t *testing.T) {
 		t.Fatalf("direct IPv4 RDP host = (%q, %v), want 10.42.9.9", got, err)
 	}
 }
+
+func TestSummarizeTargets(t *testing.T) {
+	cases := []struct {
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{"", "Hosts, *.domains (split-DNS), IPs, or CIDRs", false},
+		{"*.example.com", "1 domain (split-DNS)", false},
+		{"WORKSTATION-01, *.example.com, 10.42.1.5, 10.42.0.0/16", "1 host | 1 domain (split-DNS) | 1 IP | 1 subnet", false},
+		{"*.com", `invalid wildcard domain: "*.com" (use e.g. *.corp.local)`, true},
+	}
+	for _, tc := range cases {
+		got, isErr := summarizeTargets(tc.raw)
+		if isErr != tc.wantErr || got != tc.want {
+			t.Errorf("summarizeTargets(%q) = (%q, %v), want (%q, %v)", tc.raw, got, isErr, tc.want, tc.wantErr)
+		}
+	}
+}

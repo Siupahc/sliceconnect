@@ -35,11 +35,11 @@ func TestProtocolsAndCookieFormat(t *testing.T) {
 }
 
 func TestValidateConnectionAndCookie(t *testing.T) {
-	if _, err := ValidateConnection("https://vpn.example.com", "nc", []string{"WORKSTATION-01", "10.42.0.0/16"}); err != nil {
+	if _, err := ValidateConnection("https://vpn.example.com", "nc", []string{"WORKSTATION-01", "*.corp.local", ".ad.example.com", "10.42.0.0/16"}); err != nil {
 		t.Fatalf("expected valid connection, got %v", err)
 	}
 
-	badTargets := []string{"", "0.0.0.0/0", "0.0.0.0/1", "128.0.0.0/1", "127.0.0.1", "127.0.0.0/8", "169.254.1.1", "224.0.0.1", "10.42.1.256", "999.1.2.3", "::1", "--opt"}
+	badTargets := []string{"", "0.0.0.0/0", "0.0.0.0/1", "128.0.0.0/1", "127.0.0.1", "127.0.0.0/8", "169.254.1.1", "224.0.0.1", "10.42.1.256", "999.1.2.3", "::1", "--opt", "*", "*.", "*.com", ".ch", "a.*.corp.local"}
 	for _, target := range badTargets {
 		if err := ValidateTarget(target); err == nil {
 			t.Errorf("ValidateTarget(%q) should fail", target)

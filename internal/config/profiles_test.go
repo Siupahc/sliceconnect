@@ -42,7 +42,9 @@ func TestProfileValidate(t *testing.T) {
 		{"ipv6 target", func(p *Profile) { p.Targets = []string{"fe80::1"} }},
 		{"dash target", func(p *Profile) { p.Targets = []string{"--bad"} }},
 		{"rdp host subnet", func(p *Profile) { p.RDPHost = "10.42.0.0/16" }},
+		{"rdp host wildcard", func(p *Profile) { p.RDPHost = "*.corp.local" }},
 		{"rdp host invalid", func(p *Profile) { p.RDPHost = "10.42.1.256" }},
+		{"rdp wildcard first target without host or file", func(p *Profile) { p.Targets = []string{"*.corp.local"} }},
 	}
 	for _, tc := range cases {
 		p := valid

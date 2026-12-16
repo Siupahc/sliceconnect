@@ -123,7 +123,8 @@ func ValidateCookie(cookie string) error {
 	return nil
 }
 
-// ValidateTarget checks that t is a valid routable IPv4 address, split-tunnel IPv4 CIDR, or hostname.
+// ValidateTarget checks that t is a valid routable IPv4 address, split-tunnel IPv4 CIDR,
+// hostname, or wildcard domain (e.g. *.corp.local or .corp.local).
 func ValidateTarget(t string) error {
 	t = strings.TrimSpace(t)
 	if t == "" {
@@ -131,6 +132,12 @@ func ValidateTarget(t string) error {
 	}
 	if strings.Contains(t, ":") {
 		return fmt.Errorf("IPv6 targets are not supported: %q", t)
+	}
+	if strings.HasPrefix(t, "*.") || strings.HasPrefix(t, ".") {
+		if _, ok := parseWildcardDomain(t); !ok {
+			return fmt.Errorf("invalid wildcard domain: %q (use e.g. *.corp.local)", t)
+		}
+		return nil
 	}
 	if p, err := netip.ParsePrefix(t); err == nil {
 		if p.Bits() <= 1 {
@@ -155,6 +162,24 @@ func ValidateTarget(t string) error {
 		return fmt.Errorf("invalid hostname: %q", t)
 	}
 	return nil
+}
+
+// parseWildcardDomain parses "*.corp.local" or ".corp.local" into canonical NRPT suffix
+// ".corp.local". Requires at least two domain labels to avoid hijacking whole TLDs.
+func parseWildcardDomain(t string) (string, bool) {
+	var dom string
+	switch {
+	case strings.HasPrefix(t, "*."):
+		dom = strings.TrimPrefix(t, "*.")
+	case strings.HasPrefix(t, "."):
+		dom = strings.TrimPrefix(t, ".")
+	default:
+		return "", false
+	}
+	if !strings.Contains(dom, ".") || !isValidHostname(dom) {
+		return "", false
+	}
+	return "." + strings.ToLower(dom), true
 }
 
 func isValidHostname(h string) bool {

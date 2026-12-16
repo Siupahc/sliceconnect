@@ -8,11 +8,11 @@ Built for corporate VPNs with SSO/2FA (Juniper/Pulse, Fortinet, F5, AnyConnect) 
 
 Download the latest `sliceconnect-windows-amd64.zip` from Releases, unzip it, and run `sliceconnect.exe` (Windows 10/11 64-bit; prompts for UAC at launch to manage the Wintun adapter and routes).
 
-1. Enter your VPN URL, protocol, and comma-separated targets (`WORKSTATION-01, 10.42.0.0/16`).
+1. Enter your VPN URL, protocol, and comma-separated targets (`WORKSTATION-01, *.corp.local, 10.42.0.0/16`).
 2. Click **Connect** and sign in through the WebView2 popup.
 3. Only the listed targets go through the VPN; everything else stays on your normal connection.
 
-Target hostnames are resolved via the VPN's internal DNS when connecting, installed as `/32` routes, and temporarily added to the Windows `hosts` file until disconnect (Windows DNS settings are never modified).
+Hostname and wildcard domain targets (`*.corp.local`) are routed through a local split-DNS proxy registered via volatile Windows NRPT rules, installing `/32` routes on demand and cleaning up automatically on disconnect without changing your network adapter's DNS servers. Note that domains resolving to shared CDN IPs will route those IPs through the VPN while connected.
 
 Profiles are saved in `%APPDATA%\SliceConnect\profiles.json`.
 

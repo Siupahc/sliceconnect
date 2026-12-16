@@ -14,8 +14,10 @@ import (
 )
 
 func TestPartitionAndDedupeTargets(t *testing.T) {
-	prefixes, directHosts, hostnames := partitionTargets([]string{
+	prefixes, directHosts, hostnames, wildcards := partitionTargets([]string{
 		"WORKSTATION-01",
+		"*.Example.COM",
+		".corp.local",
 		"10.42.1.5",
 		"10.42.0.10/16",
 		"10.99.0.1/32",
@@ -34,6 +36,9 @@ func TestPartitionAndDedupeTargets(t *testing.T) {
 	}
 	if !reflect.DeepEqual(hostnames, []string{"WORKSTATION-01"}) {
 		t.Fatalf("hostnames = %v", hostnames)
+	}
+	if !reflect.DeepEqual(wildcards, []string{".example.com", ".corp.local"}) {
+		t.Fatalf("wildcards = %v", wildcards)
 	}
 
 	deduped := dedupePrefixes([]netip.Prefix{
