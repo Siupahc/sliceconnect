@@ -9,6 +9,8 @@ Small Windows OpenConnect GUI for selective split-tunneling: only the hosts, dom
 
 Built for corporate VPNs with SSO/2FA (Juniper/Pulse, Fortinet, F5, AnyConnect) where you only need to reach a workstation or a few internal IPs, with optional Remote Desktop (`mstsc.exe`) launch once connected.
 
+<img src="docs/screenshot.png" alt="SliceConnect UI" width="460">
+
 ## Usage
 
 Download the latest [`sliceconnect-windows-amd64.zip`](https://github.com/Siupahc/sliceconnect/releases/latest/download/sliceconnect-windows-amd64.zip) from [Releases](https://github.com/Siupahc/sliceconnect/releases/latest), unzip it, and run `sliceconnect.exe` (Windows 10/11 64-bit; prompts for UAC at launch to manage the Wintun adapter and routes).
