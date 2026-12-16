@@ -12,7 +12,7 @@ Download the latest `sliceconnect-windows-amd64.zip` from Releases, unzip it, an
 2. Click **Connect** and sign in through the WebView2 popup.
 3. Only the listed targets go through the VPN; everything else stays on your normal connection.
 
-Target hostnames are resolved once via the VPN's internal DNS when connecting and installed as `/32` routes. Windows DNS settings are not modified, so outside SliceConnect's RDP launcher you should connect to those hosts by IP.
+Target hostnames are resolved via the VPN's internal DNS when connecting, installed as `/32` routes, and temporarily added to the Windows `hosts` file until disconnect (Windows DNS settings are never modified).
 
 Profiles are saved in `%APPDATA%\SliceConnect\profiles.json`.
 

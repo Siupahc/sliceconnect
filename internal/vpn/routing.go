@@ -139,20 +139,20 @@ func installHostnameRoutes(
 	dnsServers []netip.Addr,
 	searchDomains []string,
 	logFn func(string),
-) (map[string]string, int, error) {
+) (map[string]string, []hostEntry, int, error) {
 	resolved := make(map[string]string, len(directHosts)+len(hostnames))
 	for _, h := range directHosts {
 		resolved[h] = h
 	}
 	if len(hostnames) == 0 {
-		return resolved, 0, nil
+		return resolved, nil, 0, nil
 	}
 	if len(dnsServers) == 0 {
 		if len(directPrefixes) > 0 {
 			logFn("warning: VPN provided no internal DNS server; skipping hostname targets")
-			return resolved, 0, nil
+			return resolved, nil, 0, nil
 		}
-		return nil, 0, errors.New("no internal DNS server provided by VPN to resolve hostnames")
+		return nil, nil, 0, errors.New("no internal DNS server provided by VPN to resolve hostnames")
 	}
 
 	logFn(fmt.Sprintf("Resolving %v via VPN DNS %v...", hostnames, dnsServers))
@@ -187,6 +187,7 @@ func installHostnameRoutes(
 
 	results := resolveAllHosts(dnsCtx, hostnames, dnsServers, searchDomains)
 
+	var hostEntries []hostEntry
 	installed := 0
 	for _, res := range results {
 		if res.err != nil {
@@ -214,16 +215,22 @@ func installHostnameRoutes(
 		}
 		if firstInstalled != "" {
 			resolved[res.host] = firstInstalled
+			names := []string{res.host}
+			if res.matchedName != "" && !strings.EqualFold(res.matchedName, res.host) {
+				names = append(names, res.matchedName)
+			}
+			hostEntries = append(hostEntries, hostEntry{IP: firstInstalled, Names: names})
 			logFn(fmt.Sprintf("resolved %s -> %s", res.host, firstInstalled))
 		}
 	}
-	return resolved, installed, nil
+	return resolved, hostEntries, installed, nil
 }
 
 type hostLookupResult struct {
-	host string
-	ips  []netip.Addr
-	err  error
+	host        string
+	matchedName string
+	ips         []netip.Addr
+	err         error
 }
 
 func resolveAllHosts(ctx context.Context, hostnames []string, dnsServers []netip.Addr, searchDomains []string) []hostLookupResult {
@@ -233,8 +240,8 @@ func resolveAllHosts(ctx context.Context, hostnames []string, dnsServers []netip
 		wg.Add(1)
 		go func(idx int, h string) {
 			defer wg.Done()
-			ips, err := resolveHostUntilReady(ctx, h, dnsServers, searchDomains)
-			results[idx] = hostLookupResult{host: h, ips: ips, err: err}
+			ips, matched, err := resolveHostUntilReady(ctx, h, dnsServers, searchDomains)
+			results[idx] = hostLookupResult{host: h, matchedName: matched, ips: ips, err: err}
 		}(i, host)
 	}
 	wg.Wait()
@@ -243,24 +250,24 @@ func resolveAllHosts(ctx context.Context, hostnames []string, dnsServers []netip
 
 // resolveHostUntilReady retries transient errors while openconnect_mainloop starts pumping
 // packets, stopping immediately on an authoritative NXDOMAIN.
-func resolveHostUntilReady(ctx context.Context, host string, dnsServers []netip.Addr, searchDomains []string) ([]netip.Addr, error) {
+func resolveHostUntilReady(ctx context.Context, host string, dnsServers []netip.Addr, searchDomains []string) ([]netip.Addr, string, error) {
 	endpoints := dnsEndpoints(dnsServers)
 	var lastErr error
 	for {
-		ips, allNotFound, err := resolveHostViaAddrs(ctx, host, endpoints, searchDomains)
+		ips, matched, allNotFound, err := resolveHostViaAddrs(ctx, host, endpoints, searchDomains)
 		if err == nil && len(ips) > 0 {
-			return ips, nil
+			return ips, matched, nil
 		}
 		if allNotFound {
-			return nil, err
+			return nil, "", err
 		}
 		lastErr = err
 		select {
 		case <-ctx.Done():
 			if lastErr != nil {
-				return nil, lastErr
+				return nil, "", lastErr
 			}
-			return nil, ctx.Err()
+			return nil, "", ctx.Err()
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
@@ -276,16 +283,17 @@ func dnsEndpoints(dnsServers []netip.Addr) []string {
 
 type dnsServerResult struct {
 	addrs       []netip.Addr
+	matchedName string
 	allNotFound bool
 	err         error
 }
 
 // resolveHostViaAddrs queries all VPN DNS endpoints concurrently so an unreachable primary
 // DNS server does not stall resolution when a secondary server responds immediately.
-func resolveHostViaAddrs(ctx context.Context, host string, endpoints []string, searchDomains []string) ([]netip.Addr, bool, error) {
+func resolveHostViaAddrs(ctx context.Context, host string, endpoints []string, searchDomains []string) ([]netip.Addr, string, bool, error) {
 	candidates := buildSearchCandidates(host, searchDomains)
 	if len(endpoints) == 0 || len(candidates) == 0 {
-		return nil, false, errors.New("no IPv4 address found")
+		return nil, "", false, errors.New("no IPv4 address found")
 	}
 
 	subCtx, cancelSub := context.WithCancel(ctx)
@@ -305,7 +313,7 @@ func resolveHostViaAddrs(ctx context.Context, host string, endpoints []string, s
 	for range endpoints {
 		res := <-ch
 		if len(res.addrs) > 0 {
-			return res.addrs, false, nil
+			return res.addrs, res.matchedName, false, nil
 		}
 		if !res.allNotFound {
 			allNotFound = false
@@ -317,7 +325,7 @@ func resolveHostViaAddrs(ctx context.Context, host string, endpoints []string, s
 	if lastErr == nil {
 		lastErr = errors.New("no IPv4 address found")
 	}
-	return nil, allNotFound, lastErr
+	return nil, "", allNotFound, lastErr
 }
 
 func queryDNSServer(ctx context.Context, serverAddr string, candidates []string) dnsServerResult {
@@ -359,7 +367,7 @@ func queryDNSServer(ctx context.Context, serverAddr string, candidates []string)
 			}
 		}
 		if len(addrs) > 0 {
-			return dnsServerResult{addrs: addrs}
+			return dnsServerResult{addrs: addrs, matchedName: name}
 		}
 	}
 	return dnsServerResult{allNotFound: allNotFound, err: lastErr}

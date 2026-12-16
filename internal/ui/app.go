@@ -37,6 +37,7 @@ const (
 // Run starts the Fyne window and system tray loop.
 func Run(version string) error {
 	purgeStaleWebviewDirs()
+	_ = vpn.CleanupHosts()
 
 	title := "SliceConnect"
 	if version != "" {

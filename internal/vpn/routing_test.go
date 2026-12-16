@@ -100,14 +100,14 @@ func TestDNSNXDomainDoesNotStarveValidHost(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	_, allNotFound, err := resolveHostViaAddrs(ctx, "typo.corp", endpoints, nil)
+	_, _, allNotFound, err := resolveHostViaAddrs(ctx, "typo.corp", endpoints, nil)
 	if err == nil || !allNotFound {
 		t.Fatalf("expected authoritative NXDOMAIN, got allNotFound=%v err=%v", allNotFound, err)
 	}
 
-	ips, _, err := resolveHostViaAddrs(ctx, "good.corp", endpoints, nil)
-	if err != nil || len(ips) != 1 || ips[0] != netip.MustParseAddr("10.42.1.9") {
-		t.Fatalf("expected 10.42.1.9, got (%v, %v)", ips, err)
+	ips, matched, _, err := resolveHostViaAddrs(ctx, "good.corp", endpoints, nil)
+	if err != nil || len(ips) != 1 || ips[0] != netip.MustParseAddr("10.42.1.9") || matched != "good.corp" {
+		t.Fatalf("expected (10.42.1.9, good.corp), got (%v, %q, %v)", ips, matched, err)
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("NXDOMAIN + valid lookup took too long: %v", elapsed)
@@ -138,9 +138,9 @@ func TestDNSParallelServersSkipsSilentPrimary(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	ips, _, err := resolveHostViaAddrs(ctx, "fast.corp", endpoints, nil)
-	if err != nil || len(ips) != 1 || ips[0] != netip.MustParseAddr("10.42.2.7") {
-		t.Fatalf("expected 10.42.2.7, got (%v, %v)", ips, err)
+	ips, matched, _, err := resolveHostViaAddrs(ctx, "fast.corp", endpoints, nil)
+	if err != nil || len(ips) != 1 || ips[0] != netip.MustParseAddr("10.42.2.7") || matched != "fast.corp" {
+		t.Fatalf("expected (10.42.2.7, fast.corp), got (%v, %q, %v)", ips, matched, err)
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("silent primary stalled secondary DNS lookup: %v", elapsed)

@@ -460,7 +460,10 @@ func StartTunnel(ctx context.Context, req StartRequest, onEvent func(TunnelEvent
 		unexpected := runCtx.Err() == nil
 		cancelRun()
 
-		// Complete route and Wintun cleanup before notifying UI/Quit via EventDisconnected.
+		// Complete hosts, route, and Wintun cleanup before notifying UI/Quit via EventDisconnected.
+		if err := CleanupHosts(); err != nil {
+			logFn("warning: failed to clean Windows hosts file: " + err.Error())
+		}
 		if gwCleanup != nil {
 			gwCleanup()
 		}
@@ -476,7 +479,7 @@ func StartTunnel(ctx context.Context, req StartRequest, onEvent func(TunnelEvent
 
 	// Resolve hostnames in parallel and install /32 routes on the live tunnel.
 	go func() {
-		resolved, installedCount, err := installHostnameRoutes(
+		resolved, hostEntries, installedCount, err := installHostnameRoutes(
 			runCtx,
 			cfg.ifIdx,
 			cfg.gwAddr,
@@ -499,6 +502,13 @@ func StartTunnel(ctx context.Context, req StartRequest, onEvent func(TunnelEvent
 			onEvent(TunnelEvent{Type: EventError, Message: "no target routes could be resolved or installed"})
 			sess.Stop()
 			return
+		}
+		if len(hostEntries) > 0 {
+			if wrote, hostsErr := applyHostsEntriesIf(hostEntries, func() bool { return runCtx.Err() == nil }); hostsErr != nil {
+				logFn("warning: failed to update Windows hosts file: " + hostsErr.Error())
+			} else if wrote {
+				logFn(fmt.Sprintf("hosts entries added (%d)", len(hostEntries)))
+			}
 		}
 		onEvent(TunnelEvent{
 			Type:     EventConnected,
