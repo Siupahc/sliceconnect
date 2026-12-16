@@ -1,4 +1,9 @@
+<img src="internal/ui/assets/icon.png" alt="SliceConnect" width="64">
+
 # SliceConnect
+
+[![Build](https://github.com/Siupahc/sliceconnect/actions/workflows/release.yml/badge.svg)](https://github.com/Siupahc/sliceconnect/actions/workflows/release.yml)
+[![Release](https://img.shields.io/github/v/release/Siupahc/sliceconnect)](https://github.com/Siupahc/sliceconnect/releases/latest)
 
 Small Windows GUI for OpenConnect that only tunnels the hosts or subnets you list, instead of taking over your whole network and DNS.
 
