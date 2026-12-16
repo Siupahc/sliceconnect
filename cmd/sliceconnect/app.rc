@@ -1,0 +1,40 @@
+#include <winver.h>
+
+#define STR_HELPER(x) #x
+#define STR(x) STR_HELPER(x)
+
+#ifndef VER_NUM
+#define VER_NUM 0,0,0,0
+#endif
+
+#ifndef VER_RAW
+#define VER_RAW dev
+#endif
+
+1 ICON "icon.ico"
+
+1 VERSIONINFO
+FILEVERSION     VER_NUM
+PRODUCTVERSION  VER_NUM
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Siupahc"
+            VALUE "FileDescription",  "SliceConnect - Split-tunnel OpenConnect VPN client"
+            VALUE "FileVersion",      STR(VER_RAW)
+            VALUE "InternalName",     "sliceconnect"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 Siupahc"
+            VALUE "OriginalFilename", "sliceconnect.exe"
+            VALUE "ProductName",      "SliceConnect"
+            VALUE "ProductVersion",   STR(VER_RAW)
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 0x04B0
+    END
+END

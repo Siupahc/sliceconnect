@@ -1,2 +1,32 @@
-# sliceconnect
+# SliceConnect
 
+Small Windows GUI for OpenConnect that only tunnels the hosts or subnets you list, instead of taking over your whole network and DNS.
+
+Built for corporate VPNs with SSO/2FA (Juniper/Pulse, Fortinet, F5, AnyConnect) where you only need to reach a workstation or a few internal IPs, with optional Remote Desktop (`mstsc.exe`) launch once connected.
+
+## Usage
+
+Download the latest `sliceconnect-windows-amd64.zip` from Releases, unzip it, and run `sliceconnect.exe` (Windows 10/11 64-bit; prompts for UAC at launch to manage the Wintun adapter and routes).
+
+1. Enter your VPN URL, protocol, and comma-separated targets (`WORKSTATION-01, 10.42.0.0/16`).
+2. Click **Connect** and sign in through the WebView2 popup.
+3. Only the listed targets go through the VPN; everything else stays on your normal connection.
+
+Target hostnames are resolved once via the VPN's internal DNS when connecting and installed as `/32` routes. Windows DNS settings are not modified, so outside SliceConnect's RDP launcher you should connect to those hosts by IP.
+
+Profiles are saved in `%APPDATA%\SliceConnect\profiles.json`.
+
+## Building from source
+
+Requires Go 1.27+, GNU Make, a 64-bit MinGW-w64 GCC toolchain (including `windres`), and the runtime DLLs (`libopenconnect-5.dll` + dependencies and `wintun.dll`, from the official OpenConnect Windows release) placed in `bin/`:
+
+```powershell
+make build   # sliceconnect.exe
+make lint    # golangci-lint
+make test    # run tests
+make dist    # dist/sliceconnect-windows-amd64.zip + .sha256
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE). Release archives redistribute OpenConnect and dependency DLLs (LGPL-2.1 / GPL-2.0; see `bin/LICENSE.txt`) and prebuilt `wintun.dll` (Wintun binary license, [wintun.net](https://www.wintun.net/)).
