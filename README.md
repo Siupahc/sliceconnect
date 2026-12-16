@@ -32,6 +32,10 @@ make test    # run tests
 make dist    # dist/sliceconnect-windows-amd64.zip + .sha256
 ```
 
+## Disclaimer
+
+SliceConnect is provided as-is, without warranty of any kind. Using a third-party VPN client or split-tunneling may not be permitted by your organization's IT or security policies; you are solely responsible for ensuring its use is authorized in your environment.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). Release archives redistribute OpenConnect and dependency DLLs (LGPL-2.1 / GPL-2.0; see `bin/LICENSE.txt`) and prebuilt `wintun.dll` (Wintun binary license, [wintun.net](https://www.wintun.net/)).
