@@ -5,13 +5,13 @@
 [![Build](https://github.com/Siupahc/sliceconnect/actions/workflows/release.yml/badge.svg)](https://github.com/Siupahc/sliceconnect/actions/workflows/release.yml)
 [![Release](https://img.shields.io/github/v/release/Siupahc/sliceconnect)](https://github.com/Siupahc/sliceconnect/releases/latest)
 
-Small Windows GUI for OpenConnect that only tunnels the hosts or subnets you list, instead of taking over your whole network and DNS.
+Small Windows OpenConnect GUI for selective split-tunneling: only the hosts, domains, or subnets you list go through the VPN, instead of taking over your whole network and DNS.
 
 Built for corporate VPNs with SSO/2FA (Juniper/Pulse, Fortinet, F5, AnyConnect) where you only need to reach a workstation or a few internal IPs, with optional Remote Desktop (`mstsc.exe`) launch once connected.
 
 ## Usage
 
-Download the latest `sliceconnect-windows-amd64.zip` from Releases, unzip it, and run `sliceconnect.exe` (Windows 10/11 64-bit; prompts for UAC at launch to manage the Wintun adapter and routes).
+Download the latest [`sliceconnect-windows-amd64.zip`](https://github.com/Siupahc/sliceconnect/releases/latest/download/sliceconnect-windows-amd64.zip) from [Releases](https://github.com/Siupahc/sliceconnect/releases/latest), unzip it, and run `sliceconnect.exe` (Windows 10/11 64-bit; prompts for UAC at launch to manage the Wintun adapter and routes).
 
 1. Enter your VPN URL, protocol, and comma-separated targets (`WORKSTATION-01, *.corp.local, 10.42.0.0/16`).
 2. Click **Connect** and sign in through the WebView2 popup.
