@@ -151,6 +151,7 @@ type controller struct {
 	rdpFileEntry *widget.Entry
 	rdpBrowseBtn *widget.Button
 	rdpAutoDisc  *widget.Check
+	tlsOnlyCheck *widget.Check
 	rdpBox       *fyne.Container
 
 	connectBtn  *widget.Button
@@ -203,6 +204,8 @@ func (c *controller) buildUI() {
 	}
 	targetsBox := container.NewVBox(c.targetsEntry, c.targetsHint)
 
+	c.tlsOnlyCheck = widget.NewCheck("TLS only (disable UDP/ESP)", nil)
+
 	c.rdpHostEntry = widget.NewEntry()
 	c.rdpHostEntry.SetPlaceHolder("RDP host (optional, defaults to first target)")
 
@@ -228,6 +231,7 @@ func (c *controller) buildUI() {
 		widget.NewFormItem("VPN Server", c.urlEntry),
 		widget.NewFormItem("Protocol", c.protoSelect),
 		widget.NewFormItem("Targets", targetsBox),
+		widget.NewFormItem("Transport", c.tlsOnlyCheck),
 		widget.NewFormItem("Post-connect", c.rdpCheck),
 	)
 
@@ -385,6 +389,7 @@ func (c *controller) loadProfileToForm(idx int) {
 	c.rdpHostEntry.SetText(p.RDPHost)
 	c.rdpFileEntry.SetText(p.RDPFile)
 	c.rdpAutoDisc.SetChecked(p.DisconnectRDP)
+	c.tlsOnlyCheck.SetChecked(p.TLSOnly)
 
 	c.refreshProfileSelect()
 	c.loading = false
@@ -400,6 +405,7 @@ func (c *controller) readFormProfile() config.Profile {
 		RDPHost:       strings.TrimSpace(c.rdpHostEntry.Text),
 		RDPFile:       strings.TrimSpace(c.rdpFileEntry.Text),
 		DisconnectRDP: c.rdpAutoDisc.Checked,
+		TLSOnly:       c.tlsOnlyCheck.Checked,
 	}
 }
 
@@ -562,6 +568,7 @@ func (c *controller) runConnectFlow(ctx context.Context, gen uint64, profile con
 		Protocol:  profile.Protocol,
 		Cookie:    authRes.Cookie,
 		Targets:   targets,
+		TLSOnly:   profile.TLSOnly,
 	}, func(ev vpn.TunnelEvent) {
 		switch ev.Type {
 		case vpn.EventLog:
@@ -901,6 +908,7 @@ func (c *controller) setFormEditable(editing bool) {
 		c.rdpFileEntry,
 		c.rdpBrowseBtn,
 		c.rdpAutoDisc,
+		c.tlsOnlyCheck,
 	}
 	for _, w := range controls {
 		setEnabled(w, editing)

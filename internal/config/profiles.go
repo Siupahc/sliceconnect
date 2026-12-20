@@ -25,6 +25,9 @@ type Profile struct {
 	RDPHost       string   `json:"rdp_host,omitempty"`
 	RDPFile       string   `json:"rdp_file,omitempty"`
 	DisconnectRDP bool     `json:"disconnect_on_rdp_close,omitempty"`
+	// TLSOnly disables the UDP data channel (ESP for Juniper/Pulse, DTLS otherwise)
+	// and forces all traffic through the TLS connection.
+	TLSOnly bool `json:"tls_only,omitempty"`
 }
 
 // DefaultProfile returns a blank profile initialized with default values.

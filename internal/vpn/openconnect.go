@@ -42,6 +42,7 @@ typedef int (*fn_set_protocol)(struct openconnect_info *, const char *);
 typedef int (*fn_parse_url)(struct openconnect_info *, const char *);
 typedef int (*fn_set_cookie)(struct openconnect_info *, const char *);
 typedef int (*fn_disable_dtls)(struct openconnect_info *);
+typedef int (*fn_setup_dtls)(struct openconnect_info *, int);
 typedef SOCKET (*fn_setup_cmd_pipe)(struct openconnect_info *);
 typedef int (*fn_make_cstp)(struct openconnect_info *);
 typedef int (*fn_setup_tun)(struct openconnect_info *, const char *, const char *);
@@ -59,6 +60,7 @@ static fn_set_protocol p_set_protocol;
 static fn_parse_url p_parse_url;
 static fn_set_cookie p_set_cookie;
 static fn_disable_dtls p_disable_dtls;
+static fn_setup_dtls p_setup_dtls;
 static fn_setup_cmd_pipe p_setup_cmd_pipe;
 static fn_make_cstp p_make_cstp;
 static fn_setup_tun p_setup_tun;
@@ -132,6 +134,7 @@ static int oc_load(const wchar_t *wintunPath, const wchar_t *dllPath, DWORD *win
 	RESOLVE(p_parse_url, "openconnect_parse_url");
 	RESOLVE(p_set_cookie, "openconnect_set_cookie");
 	RESOLVE(p_disable_dtls, "openconnect_disable_dtls");
+	RESOLVE(p_setup_dtls, "openconnect_setup_dtls");
 	RESOLVE(p_setup_cmd_pipe, "openconnect_setup_cmd_pipe");
 	RESOLVE(p_make_cstp, "openconnect_make_cstp_connection");
 	RESOLVE(p_setup_tun, "openconnect_setup_tun_device");
@@ -157,6 +160,7 @@ static int oc_set_protocol(struct openconnect_info *v, const char *p) { return p
 static int oc_parse_url(struct openconnect_info *v, const char *u) { return p_parse_url(v, u); }
 static int oc_set_cookie(struct openconnect_info *v, const char *c) { return p_set_cookie(v, c); }
 static int oc_disable_dtls(struct openconnect_info *v) { return p_disable_dtls(v); }
+static int oc_setup_dtls(struct openconnect_info *v, int attempt_period) { return p_setup_dtls(v, attempt_period); }
 static SOCKET oc_setup_cmd_pipe(struct openconnect_info *v) { return p_setup_cmd_pipe(v); }
 static int oc_make_cstp(struct openconnect_info *v) { return p_make_cstp(v); }
 static int oc_setup_tun(struct openconnect_info *v, const char *ifname) { return p_setup_tun(v, NULL, ifname); }
@@ -216,6 +220,9 @@ type StartRequest struct {
 	Protocol  string
 	Cookie    string
 	Targets   []string
+	// TLSOnly disables the UDP data channel (ESP/DTLS). By default libopenconnect tries
+	// UDP and falls back to TLS on its own when UDP is blocked.
+	TLSOnly bool
 }
 
 // TunnelEvent is emitted as the VPN connection progresses.
@@ -383,7 +390,7 @@ func StartTunnel(ctx context.Context, req StartRequest, onEvent func(TunnelEvent
 		logHandle.Delete()
 	}
 
-	if err := configureOpenConnect(vpninfo, proto, req.ServerURL, formattedCookie); err != nil {
+	if err := configureOpenConnect(vpninfo, proto, req.ServerURL, formattedCookie, req.TLSOnly); err != nil {
 		teardown()
 		return nil, err
 	}
@@ -397,7 +404,11 @@ func StartTunnel(ctx context.Context, req StartRequest, onEvent func(TunnelEvent
 	// Allow ctx cancellation to interrupt CSTP connection setup.
 	stopWatch := context.AfterFunc(ctx, cmd.cancel)
 
-	logFn("Connecting via libopenconnect (" + proto.ID + ")...")
+	transport := "UDP (ESP/DTLS) with TLS fallback"
+	if req.TLSOnly {
+		transport = "TLS only"
+	}
+	logFn("Connecting via libopenconnect (" + proto.ID + ", " + transport + ")...")
 	if rc := C.oc_make_cstp(vpninfo); rc != 0 {
 		stopWatch()
 		teardown()
@@ -445,6 +456,17 @@ func StartTunnel(ctx context.Context, req StartRequest, onEvent func(TunnelEvent
 			return nil, fmt.Errorf("add route %s: %w", p.String(), err)
 		}
 		logFn(fmt.Sprintf("route added %s (if=%d)", p.String(), cfg.ifIdx))
+	}
+
+	// Start the UDP data channel (ESP for nc/pulse, DTLS otherwise) once the gateway bypass
+	// route exists, mirroring the openconnect CLI. Without this call libopenconnect never
+	// opens the UDP socket and everything stays on TLS. On failure, disable UDP so
+	// reconnects do not loop on a channel the server does not offer.
+	if !req.TLSOnly {
+		if rc := C.oc_setup_dtls(vpninfo, 60); rc != 0 {
+			C.oc_disable_dtls(vpninfo)
+			logFn(fmt.Sprintf("UDP (ESP/DTLS) setup failed (code %d); using TLS only", int(rc)))
+		}
 	}
 
 	sessionID := fmt.Sprintf("%d", nextSessionID.Add(1))
@@ -604,7 +626,7 @@ func callCString(s string, fn func(*C.char) C.int) C.int {
 	return fn(cs)
 }
 
-func configureOpenConnect(vpninfo *C.struct_openconnect_info, proto Protocol, serverURL, formattedCookie string) error {
+func configureOpenConnect(vpninfo *C.struct_openconnect_info, proto Protocol, serverURL, formattedCookie string, tlsOnly bool) error {
 	C.oc_set_loglevel(vpninfo, 1) // PRG_INFO
 
 	if rc := callCString(proto.ID, func(cs *C.char) C.int { return C.oc_set_protocol(vpninfo, cs) }); rc != 0 {
@@ -616,8 +638,10 @@ func configureOpenConnect(vpninfo *C.struct_openconnect_info, proto Protocol, se
 	if rc := callCString(formattedCookie, func(cs *C.char) C.int { return C.oc_set_cookie(vpninfo, cs) }); rc != 0 {
 		return fmt.Errorf("openconnect_set_cookie failed (%d)", int(rc))
 	}
-	// Keep tunnel on TLS/TCP (more reliable through corporate firewalls; avoids UDP DTLS stalls).
-	C.oc_disable_dtls(vpninfo)
+	if tlsOnly {
+		// Keep the tunnel on TLS/TCP (for networks where UDP is blocked or unstable).
+		C.oc_disable_dtls(vpninfo)
+	}
 	return nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -73,6 +74,7 @@ func TestSaveLoadAndBackupCorrupted(t *testing.T) {
 			RDPHost:       "WORKSTATION-01",
 			RDPFile:       `C:\Users\alice\work.rdp`,
 			DisconnectRDP: true,
+			TLSOnly:       true,
 		},
 	}
 	if err := Save(path, in); err != nil {
@@ -85,6 +87,13 @@ func TestSaveLoadAndBackupCorrupted(t *testing.T) {
 	}
 	if !reflect.DeepEqual(out, in) {
 		t.Fatalf("roundtrip mismatch:\ngot:  %+v\nwant: %+v", out, in)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read saved profiles: %v", err)
+	}
+	if !strings.Contains(string(raw), `"tls_only": true`) {
+		t.Fatalf("saved profiles missing tls_only: %s", raw)
 	}
 
 	if err := os.WriteFile(path, []byte("{broken json"), 0o600); err != nil {
