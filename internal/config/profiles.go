@@ -39,6 +39,7 @@ func (p *Profile) normalize() {
 	if strings.TrimSpace(p.Name) == "" {
 		p.Name = "Untitled"
 	}
+	p.ServerURL = vpn.NormalizeServerURL(p.ServerURL)
 	if _, err := vpn.LookupProtocol(p.Protocol); err != nil {
 		p.Protocol = vpn.DefaultProtocolID
 	}

@@ -170,7 +170,7 @@ func (c *controller) buildUI() {
 	c.nameEntry.SetPlaceHolder("e.g. Work")
 
 	c.urlEntry = widget.NewEntry()
-	c.urlEntry.SetPlaceHolder("https://vpn.example.com")
+	c.urlEntry.SetPlaceHolder("vpn.example.com")
 
 	c.protoSelect = widget.NewSelect(vpn.ProtocolLabels(), nil)
 
@@ -366,7 +366,7 @@ func (c *controller) loadProfileToForm(idx int) {
 func (c *controller) readFormProfile() config.Profile {
 	return config.Profile{
 		Name:          strings.TrimSpace(c.nameEntry.Text),
-		ServerURL:     strings.TrimSpace(c.urlEntry.Text),
+		ServerURL:     vpn.NormalizeServerURL(c.urlEntry.Text),
 		Protocol:      vpn.ProtocolAt(c.protoSelect.SelectedIndex()).ID,
 		Targets:       config.ParseTargets(c.targetsEntry.Text),
 		LaunchRDP:     c.rdpCheck.Checked,
@@ -459,6 +459,9 @@ func (c *controller) onToggleConnect() {
 
 func (c *controller) startConnection() {
 	profile := c.saveCurrentProfile()
+	if c.urlEntry.Text != profile.ServerURL {
+		c.urlEntry.SetText(profile.ServerURL) // show the https:// added by NormalizeServerURL
+	}
 	if err := profile.Validate(); err != nil {
 		c.setStatus("Error: " + err.Error())
 		return

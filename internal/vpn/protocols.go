@@ -93,6 +93,18 @@ func ValidateConnection(serverURL, protocol string, targets []string) (Protocol,
 	return proto, nil
 }
 
+// NormalizeServerURL trims raw and prepends https:// when no scheme is given,
+// so users can type a bare host such as "vpn.example.com" or "vpn.example.com:8443/portal".
+// Values that already carry a scheme (including http://) are returned unchanged for
+// ValidateServerURL to accept or reject.
+func NormalizeServerURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.Contains(raw, "://") {
+		return raw
+	}
+	return "https://" + strings.TrimLeft(raw, "/")
+}
+
 // ValidateServerURL ensures raw is a well-formed https:// URL.
 func ValidateServerURL(raw string) error {
 	raw = strings.TrimSpace(raw)
@@ -103,10 +115,33 @@ func ValidateServerURL(raw string) error {
 		return errors.New("VPN server URL must not contain whitespace")
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return errors.New("VPN server URL must start with https://")
+	if err != nil || u.Host == "" {
+		return errors.New("VPN server URL is invalid")
+	}
+	if u.Scheme != "https" {
+		return errors.New("VPN server URL must use https")
+	}
+	if u.User != nil {
+		return errors.New("VPN server URL must not contain credentials")
+	}
+	host := u.Hostname()
+	if host == "" || strings.HasPrefix(host, "-") || strings.HasPrefix(host, ".") {
+		return fmt.Errorf("VPN server host %q is invalid", host)
+	}
+	if strings.IndexFunc(host, func(r rune) bool { return !isServerHostRune(r) }) >= 0 {
+		return fmt.Errorf("VPN server host %q is invalid", host)
 	}
 	return nil
+}
+
+// isServerHostRune reports whether r may appear in a DNS name or IPv4/IPv6 literal.
+func isServerHostRune(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		return true
+	default:
+		return r == '-' || r == '.' || r == ':'
+	}
 }
 
 // ValidateCookie ensures the captured cookie value is non-empty and free of control characters.

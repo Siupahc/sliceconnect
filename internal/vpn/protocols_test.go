@@ -34,6 +34,35 @@ func TestProtocolsAndCookieFormat(t *testing.T) {
 	}
 }
 
+func TestNormalizeAndValidateServerURL(t *testing.T) {
+	normalize := map[string]string{
+		"vpn.example.com":                "https://vpn.example.com",
+		"  vpn.example.com  ":            "https://vpn.example.com",
+		"vpn.example.com:8443/portal":    "https://vpn.example.com:8443/portal",
+		"//vpn.example.com":              "https://vpn.example.com",
+		"10.0.0.1":                       "https://10.0.0.1",
+		"https://vpn.example.com/remote": "https://vpn.example.com/remote",
+		"http://vpn.example.com":         "http://vpn.example.com",
+		"":                               "",
+	}
+	for in, want := range normalize {
+		if got := NormalizeServerURL(in); got != want {
+			t.Errorf("NormalizeServerURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	for _, ok := range []string{"vpn.example.com", "vpn.example.com:8443/portal", "10.0.0.1", "https://vpn-eu.example.com/dana-na/"} {
+		if err := ValidateServerURL(NormalizeServerURL(ok)); err != nil {
+			t.Errorf("ValidateServerURL(normalized %q) error = %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"http://vpn.example.com", "ftp://vpn.example.com", "--script=evil.exe", "-vpn.example.com", "user:pw@vpn.example.com", "vpn.exa mple.com", "vpn_example$.com", "https://"} {
+		if err := ValidateServerURL(NormalizeServerURL(bad)); err == nil {
+			t.Errorf("ValidateServerURL(normalized %q) should fail", bad)
+		}
+	}
+}
+
 func TestValidateConnectionAndCookie(t *testing.T) {
 	if _, err := ValidateConnection("https://vpn.example.com", "nc", []string{"WORKSTATION-01", "*.corp.local", ".ad.example.com", "10.42.0.0/16"}); err != nil {
 		t.Fatalf("expected valid connection, got %v", err)
