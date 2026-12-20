@@ -25,12 +25,15 @@ import (
 
 	"github.com/Siupahc/sliceconnect/internal/auth"
 	"github.com/Siupahc/sliceconnect/internal/config"
+	"github.com/Siupahc/sliceconnect/internal/logfile"
 	"github.com/Siupahc/sliceconnect/internal/rdp"
 	"github.com/Siupahc/sliceconnect/internal/vpn"
 )
 
 const (
 	maxLogLines       = 400
+	logFilesKept      = 14
+	uiTimeLayout      = "15:04:05"
 	webviewTempPrefix = "sliceconnect-webview-"
 )
 
@@ -56,19 +59,28 @@ func Run(version string) error {
 		startupWarning string
 		readOnlyConfig bool
 	)
+	logFile, logErr := logfile.Open(filepath.Join(filepath.Dir(cfgPath), "logs"), logFilesKept)
+	if logErr != nil {
+		startupWarning = fmt.Sprintf("File logging disabled: %v", logErr)
+	}
+	defer func() { _ = logFile.Close() }()
+	logFile.Write(time.Now(), fmt.Sprintf("===== SliceConnect %s started =====", version))
+
 	profiles, err := config.Load(cfgPath)
 	if err != nil {
+		var warn string
 		if errors.Is(err, config.ErrCorrupted) {
 			if bak, bakErr := config.BackupCorrupted(cfgPath); bakErr == nil {
-				startupWarning = fmt.Sprintf("Corrupted profiles backed up to %s", bak)
+				warn = fmt.Sprintf("Corrupted profiles backed up to %s", bak)
 			} else {
-				startupWarning = fmt.Sprintf("Corrupted profiles (backup failed: %v)", bakErr)
+				warn = fmt.Sprintf("Corrupted profiles (backup failed: %v)", bakErr)
 				readOnlyConfig = true
 			}
 		} else {
-			startupWarning = fmt.Sprintf("Failed to load profiles: %v", err)
+			warn = fmt.Sprintf("Failed to load profiles: %v", err)
 			readOnlyConfig = true
 		}
+		startupWarning = joinWarnings(startupWarning, warn)
 		profiles = nil
 	}
 	if len(profiles) == 0 {
@@ -79,6 +91,8 @@ func Run(version string) error {
 		app:            a,
 		win:            w,
 		cfgPath:        cfgPath,
+		version:        version,
+		logFile:        logFile,
 		readOnlyConfig: readOnlyConfig,
 		profiles:       profiles,
 	}
@@ -88,12 +102,7 @@ func Run(version string) error {
 	c.setupTray()
 	c.loadProfileToForm(0)
 	if nrptCleanupErr != nil {
-		warn := fmt.Sprintf("Failed to clean previous NRPT rules: %v", nrptCleanupErr)
-		if startupWarning == "" {
-			startupWarning = warn
-		} else {
-			startupWarning += "; " + warn
-		}
+		startupWarning = joinWarnings(startupWarning, fmt.Sprintf("Failed to clean previous NRPT rules: %v", nrptCleanupErr))
 	}
 	if startupWarning != "" {
 		c.statusLabel.SetText(startupWarning)
@@ -104,13 +113,23 @@ func Run(version string) error {
 	w.Resize(fyne.NewSize(540, 580))
 	w.CenterOnScreen()
 	w.ShowAndRun()
+	logFile.Write(time.Now(), "===== SliceConnect exiting =====")
 	return nil
+}
+
+func joinWarnings(existing, warn string) string {
+	if existing == "" {
+		return warn
+	}
+	return existing + "; " + warn
 }
 
 type controller struct {
 	app            fyne.App
 	win            fyne.Window
 	cfgPath        string
+	version        string
+	logFile        *logfile.Writer
 	readOnlyConfig bool
 	readOnlyWarned bool
 
@@ -247,7 +266,15 @@ func (c *controller) buildUI() {
 			c.logScroll.Hide()
 		}
 	})
-	statusRow := container.NewBorder(nil, nil, nil, container.NewHBox(copyBtn, logsToggle), c.statusLabel)
+	logDirBtn := widget.NewButton("Log Folder", func() {
+		if dir := c.logFile.Dir(); dir != "" {
+			_ = exec.Command("explorer.exe", dir).Start()
+		}
+	})
+	if c.logFile == nil {
+		logDirBtn.Disable()
+	}
+	statusRow := container.NewBorder(nil, nil, nil, container.NewHBox(copyBtn, logDirBtn, logsToggle), c.statusLabel)
 
 	topSection := container.NewVBox(
 		profileBar,
@@ -478,6 +505,7 @@ func (c *controller) startConnection() {
 	}
 
 	c.clearLogs()
+	c.logFile.Write(time.Now(), fmt.Sprintf("----- Connect: profile %q, protocol %s, server %s -----", profile.Name, profile.Protocol, profile.ServerURL))
 	c.setUIState(stateAuthenticating, "Signing in...")
 	c.appendLog(fmt.Sprintf("Signing in to %s (cookie %s)...", profile.ServerURL, proto.CookieName))
 
@@ -741,8 +769,11 @@ func (c *controller) appendLog(line string) {
 	if line == "" {
 		return
 	}
+	now := time.Now()
+	c.logFile.Write(now, line)
+	uiLine := now.Format(uiTimeLayout) + "  " + line
 	fyne.Do(func() {
-		c.logBuffer = append(c.logBuffer, line)
+		c.logBuffer = append(c.logBuffer, uiLine)
 		if len(c.logBuffer) > maxLogLines {
 			c.logBuffer = c.logBuffer[len(c.logBuffer)-maxLogLines:]
 		}

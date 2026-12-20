@@ -93,13 +93,22 @@ func FormatTargets(targets []string) string {
 	return strings.Join(targets, ", ")
 }
 
-// Path returns the default path %APPDATA%\SliceConnect\profiles.json.
-func Path() (string, error) {
+// Dir returns the application data directory %APPDATA%\SliceConnect.
+func Dir() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("locate user config directory: %w", err)
 	}
-	return filepath.Join(dir, "SliceConnect", "profiles.json"), nil
+	return filepath.Join(dir, "SliceConnect"), nil
+}
+
+// Path returns the default path %APPDATA%\SliceConnect\profiles.json.
+func Path() (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "profiles.json"), nil
 }
 
 // Load reads saved profiles from path. Returns an empty slice if the file does not exist.

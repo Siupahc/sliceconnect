@@ -487,7 +487,7 @@ func StartTunnel(ctx context.Context, req StartRequest, onEvent func(TunnelEvent
 		logHandle.Delete()
 
 		if rc != 0 && unexpected {
-			onEvent(TunnelEvent{Type: EventError, Message: fmt.Sprintf("tunnel closed unexpectedly (code %d)", int(rc))})
+			onEvent(TunnelEvent{Type: EventError, Message: describeMainloopExit(int(rc))})
 		}
 		onEvent(TunnelEvent{Type: EventDisconnected})
 	}()
@@ -688,6 +688,25 @@ func (s *Session) Stop() bool {
 	case <-time.After(5 * time.Second):
 		return false
 	}
+}
+
+// describeMainloopExit turns an openconnect_mainloop return code (a negated errno, using
+// the MinGW CRT values for the low POSIX codes) into a readable message.
+func describeMainloopExit(rc int) string {
+	var reason string
+	switch rc {
+	case -1: // -EPERM
+		reason = "session cookie rejected by server"
+	case -4: // -EINTR
+		reason = "cancelled"
+	case -5: // -EIO
+		reason = "unrecoverable I/O error"
+	case -32: // -EPIPE
+		reason = "session terminated by server"
+	default:
+		return fmt.Sprintf("tunnel closed unexpectedly (code %d)", rc)
+	}
+	return fmt.Sprintf("tunnel closed: %s (code %d)", reason, rc)
 }
 
 func redactSecrets(line string, secrets []string) string {

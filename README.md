@@ -21,7 +21,7 @@ Download the latest [`sliceconnect-windows-amd64.zip`](https://github.com/Siupah
 
 Hostname and wildcard domain targets (`*.corp.local`) are routed through a local split-DNS proxy registered via volatile Windows NRPT rules, installing `/32` routes on demand and cleaning up automatically on disconnect without changing your network adapter's DNS servers. Note that domains resolving to shared CDN IPs will route those IPs through the VPN while connected.
 
-Profiles are saved in `%APPDATA%\SliceConnect\profiles.json`.
+Profiles are saved in `%APPDATA%\SliceConnect\profiles.json`; timestamped logs are written to `%APPDATA%\SliceConnect\logs\` (last 14 days kept, **Log Folder** button opens it).
 
 ## Building from source
 
