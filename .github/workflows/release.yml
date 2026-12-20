@@ -16,10 +16,6 @@ on:
 permissions:
   contents: read
 
-env:
-  OPENCONNECT_URL: https://www.infradead.org/openconnect-gui/download/openconnect-gui-1.6.2-win64.exe
-  OPENCONNECT_SHA256: DE08D8968E40E219932D01025521F879178EC99246802DB488C0FDAC9FCEF11A
-
 jobs:
   build:
     runs-on: windows-latest
@@ -66,13 +62,22 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Setup MSYS2 UCRT64 GCC
+      - name: Setup MSYS2 UCRT64 toolchain
         id: msys2
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          update: false
-          install: mingw-w64-ucrt-x86_64-gcc
+          # Always pull current packages: the DLLs shipped next to libopenconnect come from here.
+          update: true
+          install: >-
+            make tar gnupg git unzip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gnutls
+            mingw-w64-ucrt-x86_64-libxml2
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-lz4
+            mingw-w64-ucrt-x86_64-ntldd
 
       - name: Configure CGO toolchain
         run: |
@@ -96,21 +101,16 @@ jobs:
           go test -v -race ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Fetch official OpenConnect and Wintun DLLs
+      - name: Build latest signed libopenconnect and collect runtime DLLs
+        shell: msys2 {0}
+        run: bash scripts/build-runtime.sh
+
+      - name: Record runtime versions
         run: |
-          $installer = Join-Path $env:RUNNER_TEMP "openconnect-gui-win64.exe"
-          curl.exe -fsSL --retry 3 -o $installer $env:OPENCONNECT_URL
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          $actual = (Get-FileHash -Path $installer -Algorithm SHA256).Hash
-          if ($actual -ne $env:OPENCONNECT_SHA256) {
-            Write-Error "Checksum mismatch: expected $($env:OPENCONNECT_SHA256), got $actual"
-            exit 1
-          }
-
-          New-Item -ItemType Directory -Force -Path bin | Out-Null
-          7z e $installer -obin -y "lib*.dll" "wintun.dll" "zlib1.dll" "LICENSE.txt"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "### Runtime DLLs" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          Get-Content bin\RUNTIME-VERSIONS.txt | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
       - name: Build and package distribution ZIP
         env:

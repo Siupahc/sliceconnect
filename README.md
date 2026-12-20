@@ -19,13 +19,24 @@ Download the latest [`sliceconnect-windows-amd64.zip`](https://github.com/Siupah
 2. Click **Connect** and sign in through the WebView2 popup.
 3. Only the listed targets go through the VPN; everything else stays on your normal connection.
 
+Tunnel traffic uses the server's UDP channel (ESP for Ivanti/Pulse, DTLS otherwise) when available and falls back to TLS automatically; tick **TLS only** in a profile to force TLS.
+
 Hostname and wildcard domain targets (`*.corp.local`) are routed through a local split-DNS proxy registered via volatile Windows NRPT rules, installing `/32` routes on demand and cleaning up automatically on disconnect without changing your network adapter's DNS servers. Note that domains resolving to shared CDN IPs will route those IPs through the VPN while connected.
 
 Profiles are saved in `%APPDATA%\SliceConnect\profiles.json`; timestamped logs are written to `%APPDATA%\SliceConnect\logs\` (last 14 days kept, **Log Folder** button opens it).
 
 ## Building from source
 
-Requires Go 1.27+, GNU Make, a 64-bit MinGW-w64 GCC toolchain (including `windres`), and the runtime DLLs (`libopenconnect-5.dll` + dependencies and `wintun.dll`, from the official OpenConnect Windows release) placed in `bin/`:
+Requires Go 1.27+, GNU Make, a 64-bit MinGW-w64 GCC toolchain (including `windres`), and the runtime DLLs (`libopenconnect-5.dll` + dependencies and `wintun.dll`) in `bin/`.
+
+The runtime DLLs are built by `scripts/build-runtime.sh` from an [MSYS2](https://www.msys2.org/) UCRT64 shell. It compiles the latest signed upstream OpenConnect release (GPG-verified against the key in `scripts/keys/`; set `OPENCONNECT_VERSION=9.21` to pin one), checks the ABI assumptions in `scripts/abi-check.c`, copies every MSYS2 DLL it depends on plus the pinned Wintun release, and writes `bin/RUNTIME-VERSIONS.txt`. CI does the same on every build.
+
+```bash
+pacman -S --needed make tar gnupg git unzip mingw-w64-ucrt-x86_64-{gcc,pkgconf,gnutls,libxml2,zlib,lz4,ntldd}
+bash scripts/build-runtime.sh
+```
+
+Then:
 
 ```powershell
 make build   # sliceconnect.exe
@@ -40,4 +51,4 @@ SliceConnect is provided as-is, without warranty of any kind. Using a third-part
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Release archives redistribute OpenConnect and dependency DLLs (LGPL-2.1 / GPL-2.0; see `bin/LICENSE.txt`) and prebuilt `wintun.dll` (Wintun binary license, [wintun.net](https://www.wintun.net/)).
+MIT, see [LICENSE](LICENSE). Release archives redistribute OpenConnect and dependency DLLs (LGPL-2.1 and others; see `bin/licenses/` and `bin/RUNTIME-VERSIONS.txt`) and prebuilt `wintun.dll` (Wintun binary license, [wintun.net](https://www.wintun.net/)).

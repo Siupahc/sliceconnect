@@ -9,3 +9,6 @@
 go.mod text eol=lf
 go.sum text eol=lf
 Makefile text eol=lf
+*.sh text eol=lf
+*.c text eol=lf
+*.asc text eol=lf

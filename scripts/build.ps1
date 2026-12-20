@@ -40,8 +40,13 @@ try {
     New-Item -ItemType Directory -Force -Path "$stage\bin" | Out-Null
     Copy-Item "sliceconnect.exe", "LICENSE" -Destination $stage
     Copy-Item "bin\*.dll" -Destination "$stage\bin"
-    if (Test-Path "bin\LICENSE.txt") {
-        Copy-Item "bin\LICENSE.txt" -Destination "$stage\bin"
+    foreach ($extra in @("bin\LICENSE.txt", "bin\RUNTIME-VERSIONS.txt")) {
+        if (Test-Path $extra) {
+            Copy-Item $extra -Destination "$stage\bin"
+        }
+    }
+    if (Test-Path "bin\licenses") {
+        Copy-Item "bin\licenses" -Destination "$stage\bin" -Recurse
     }
 
     $zip = "dist\sliceconnect-windows-amd64.zip"
