@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. v0.2.0). Leave empty for a dev build without release."
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -18,12 +23,43 @@ env:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.value }}
     defaults:
       run:
         shell: pwsh
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $inputVer = "$env:INPUT_VERSION".Trim()
+          if ($inputVer) {
+            if ($inputVer -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+              Write-Error "Invalid version '$inputVer': expected vMAJOR.MINOR.PATCH (e.g. v0.2.0)"
+              exit 1
+            }
+            if ($env:GITHUB_REF -ne "refs/heads/main") {
+              Write-Error "Manual releases must be run from main (got $env:GITHUB_REF)"
+              exit 1
+            }
+            git fetch --tags --quiet
+            if (git tag --list $inputVer) {
+              Write-Error "Tag $inputVer already exists"
+              exit 1
+            }
+            $ver = $inputVer
+          } elseif ($env:GITHUB_REF -like "refs/tags/v*") {
+            $ver = $env:GITHUB_REF_NAME
+          } else {
+            $sha = (git rev-parse --short HEAD).Trim()
+            $ver = "dev-$sha"
+          }
+          "value=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -77,14 +113,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build and package distribution ZIP
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
         run: |
-          if ($env:GITHUB_REF -like "refs/tags/v*") {
-            $ver = $env:GITHUB_REF_NAME
-          } else {
-            $sha = (git rev-parse --short HEAD).Trim()
-            $ver = "dev-$sha"
-          }
-          & .\scripts\build.ps1 -Version $ver -Package
+          & .\scripts\build.ps1 -Version $env:VERSION -Package
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload build artifact
@@ -97,7 +129,7 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.version != '')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -112,9 +144,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" dist/sliceconnect-windows-amd64.zip dist/sliceconnect-windows-amd64.zip.sha256 --clobber
+          if gh release view "${VERSION}" >/dev/null 2>&1; then
+            gh release upload "${VERSION}" dist/sliceconnect-windows-amd64.zip dist/sliceconnect-windows-amd64.zip.sha256 --clobber
           else
-            gh release create "${GITHUB_REF_NAME}" dist/sliceconnect-windows-amd64.zip dist/sliceconnect-windows-amd64.zip.sha256 --generate-notes
+            # For manual runs the tag does not exist yet: gh creates it on the built commit.
+            gh release create "${VERSION}" dist/sliceconnect-windows-amd64.zip dist/sliceconnect-windows-amd64.zip.sha256 \
+              --target "${TARGET_SHA}" --generate-notes
           fi
