@@ -86,6 +86,19 @@ jobs:
         env:
           MSYS2_LOC: ${{ steps.msys2.outputs.msys2-location }}
 
+      # Before lint/tests: this also refreshes internal/vpn/openconnect.h from the release it
+      # builds, so the Go code is compiled and checked against the exact header it ships with.
+      - name: Build latest signed libopenconnect and collect runtime DLLs
+        shell: msys2 {0}
+        run: bash scripts/build-runtime.sh
+
+      - name: Record runtime versions
+        run: |
+          "### Runtime DLLs" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          Get-Content bin\RUNTIME-VERSIONS.txt | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
       - name: Lint
         uses: golangci/golangci-lint-action@v9
         with:
@@ -100,17 +113,6 @@ jobs:
           }
           go test -v -race ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Build latest signed libopenconnect and collect runtime DLLs
-        shell: msys2 {0}
-        run: bash scripts/build-runtime.sh
-
-      - name: Record runtime versions
-        run: |
-          "### Runtime DLLs" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-          '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-          Get-Content bin\RUNTIME-VERSIONS.txt | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-          '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
       - name: Build and package distribution ZIP
         env:

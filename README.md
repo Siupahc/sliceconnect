@@ -29,7 +29,7 @@ Profiles are saved in `%APPDATA%\SliceConnect\profiles.json`; timestamped logs a
 
 Requires Go 1.27+, GNU Make, a 64-bit MinGW-w64 GCC toolchain (including `windres`), and the runtime DLLs (`libopenconnect-5.dll` + dependencies and `wintun.dll`) in `bin/`.
 
-The runtime DLLs are built by `scripts/build-runtime.sh` from an [MSYS2](https://www.msys2.org/) UCRT64 shell. It compiles the latest signed upstream OpenConnect release (GPG-verified against the key in `scripts/keys/`; set `OPENCONNECT_VERSION=9.21` to pin one), checks the ABI assumptions in `scripts/abi-check.c`, copies every MSYS2 DLL it depends on plus the pinned Wintun release, and writes `bin/RUNTIME-VERSIONS.txt`. CI does the same on every build.
+The runtime DLLs are built by `scripts/build-runtime.sh` from an [MSYS2](https://www.msys2.org/) UCRT64 shell. It compiles the latest signed upstream OpenConnect release (GPG-verified against the key in `scripts/keys/`; set `OPENCONNECT_VERSION=9.21` to pin one), refreshes the vendored `internal/vpn/openconnect.h` from that same release (the Go code is typed through it, so an incompatible API change fails the build; commit the header if it changed), copies every MSYS2 DLL it depends on plus the pinned Wintun release, and writes `bin/RUNTIME-VERSIONS.txt`. CI does the same on every build.
 
 ```bash
 pacman -S --needed make tar gnupg git unzip mingw-w64-ucrt-x86_64-{gcc,pkgconf,gnutls,libxml2,zlib,lz4,ntldd}

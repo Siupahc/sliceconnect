@@ -11,62 +11,34 @@ package vpn
 #include <stdint.h>
 #include <stdlib.h>
 
-struct openconnect_info;
+// Official header, vendored next to this file and refreshed by scripts/build-runtime.sh from the
+// release it builds. libopenconnect-5.dll is still loaded at runtime (it lives in bin/,
+// which the Windows loader would not search), so we only use the header for types: the
+// declared functions are never linked, just used with __typeof__ to type the pointers.
+#include "openconnect.h"
 
-struct oc_ip_info {
-	const char *addr;
-	const char *netmask;
-	const char *addr6;
-	const char *netmask6;
-	const char *dns[3];
-	const char *nbns[3];
-	const char *domain;
-	const char *proxy_pac;
-	int mtu;
-	void *split_dns;
-	void *split_includes;
-	void *split_excludes;
-	char *gateway_addr;
-};
+_Static_assert(OPENCONNECT_API_VERSION_MAJOR == 5, "header does not match libopenconnect-5.dll");
 
-typedef int (*oc_validate_cert_vfn)(void *privdata, const char *reason);
-typedef int (*oc_write_config_vfn)(void *privdata, const char *buf, int buflen);
-typedef int (*oc_process_auth_vfn)(void *privdata, void *form);
-typedef void (*oc_progress_vfn)(void *privdata, int level, const char *fmt, ...);
-
-typedef int (*fn_init_ssl)(void);
-typedef struct openconnect_info *(*fn_vpninfo_new)(const char *, oc_validate_cert_vfn, oc_write_config_vfn, oc_process_auth_vfn, oc_progress_vfn, void *);
-typedef void (*fn_vpninfo_free)(struct openconnect_info *);
-typedef void (*fn_set_loglevel)(struct openconnect_info *, int);
-typedef int (*fn_set_protocol)(struct openconnect_info *, const char *);
-typedef int (*fn_parse_url)(struct openconnect_info *, const char *);
-typedef int (*fn_set_cookie)(struct openconnect_info *, const char *);
-typedef int (*fn_disable_dtls)(struct openconnect_info *);
-typedef int (*fn_setup_dtls)(struct openconnect_info *, int);
-typedef SOCKET (*fn_setup_cmd_pipe)(struct openconnect_info *);
-typedef int (*fn_make_cstp)(struct openconnect_info *);
-typedef int (*fn_setup_tun)(struct openconnect_info *, const char *, const char *);
-typedef int (*fn_get_ip_info)(struct openconnect_info *, const struct oc_ip_info **, const void **, const void **);
-typedef const char *(*fn_get_ifname)(struct openconnect_info *);
-typedef int (*fn_mainloop)(struct openconnect_info *, int, int);
+#define OC_FN(name) static __typeof__(openconnect_##name) *p_##name
+OC_FN(init_ssl);
+OC_FN(vpninfo_new);
+OC_FN(vpninfo_free);
+OC_FN(set_loglevel);
+OC_FN(set_protocol);
+OC_FN(parse_url);
+OC_FN(set_cookie);
+OC_FN(disable_dtls);
+OC_FN(setup_dtls);
+OC_FN(setup_cmd_pipe);
+OC_FN(make_cstp_connection);
+OC_FN(setup_tun_device);
+OC_FN(get_ip_info);
+OC_FN(get_ifname);
+OC_FN(mainloop);
+#undef OC_FN
 
 static HMODULE wintun_dll = NULL;
 static HMODULE oc_dll = NULL;
-static fn_init_ssl p_init_ssl;
-static fn_vpninfo_new p_vpninfo_new;
-static fn_vpninfo_free p_vpninfo_free;
-static fn_set_loglevel p_set_loglevel;
-static fn_set_protocol p_set_protocol;
-static fn_parse_url p_parse_url;
-static fn_set_cookie p_set_cookie;
-static fn_disable_dtls p_disable_dtls;
-static fn_setup_dtls p_setup_dtls;
-static fn_setup_cmd_pipe p_setup_cmd_pipe;
-static fn_make_cstp p_make_cstp;
-static fn_setup_tun p_setup_tun;
-static fn_get_ip_info p_get_ip_info;
-static fn_get_ifname p_get_ifname;
-static fn_mainloop p_mainloop;
 
 extern void goOCLog(uintptr_t handle, int level, char *msg);
 
@@ -122,25 +94,25 @@ static int oc_load(const wchar_t *wintunPath, const wchar_t *dllPath, DWORD *win
 		return OC_LOAD_OPENCONNECT;
 	}
 
-#define RESOLVE(field, name) \
-	field = (typeof(field))GetProcAddress(oc_dll, name); \
-	if (!field) { FreeLibrary(oc_dll); oc_dll = NULL; return OC_LOAD_SYMBOL; }
+#define RESOLVE(name) \
+	p_##name = (__typeof__(p_##name))(void *)GetProcAddress(oc_dll, "openconnect_" #name); \
+	if (!p_##name) { FreeLibrary(oc_dll); oc_dll = NULL; return OC_LOAD_SYMBOL; }
 
-	RESOLVE(p_init_ssl, "openconnect_init_ssl");
-	RESOLVE(p_vpninfo_new, "openconnect_vpninfo_new");
-	RESOLVE(p_vpninfo_free, "openconnect_vpninfo_free");
-	RESOLVE(p_set_loglevel, "openconnect_set_loglevel");
-	RESOLVE(p_set_protocol, "openconnect_set_protocol");
-	RESOLVE(p_parse_url, "openconnect_parse_url");
-	RESOLVE(p_set_cookie, "openconnect_set_cookie");
-	RESOLVE(p_disable_dtls, "openconnect_disable_dtls");
-	RESOLVE(p_setup_dtls, "openconnect_setup_dtls");
-	RESOLVE(p_setup_cmd_pipe, "openconnect_setup_cmd_pipe");
-	RESOLVE(p_make_cstp, "openconnect_make_cstp_connection");
-	RESOLVE(p_setup_tun, "openconnect_setup_tun_device");
-	RESOLVE(p_get_ip_info, "openconnect_get_ip_info");
-	RESOLVE(p_get_ifname, "openconnect_get_ifname");
-	RESOLVE(p_mainloop, "openconnect_mainloop");
+	RESOLVE(init_ssl);
+	RESOLVE(vpninfo_new);
+	RESOLVE(vpninfo_free);
+	RESOLVE(set_loglevel);
+	RESOLVE(set_protocol);
+	RESOLVE(parse_url);
+	RESOLVE(set_cookie);
+	RESOLVE(disable_dtls);
+	RESOLVE(setup_dtls);
+	RESOLVE(setup_cmd_pipe);
+	RESOLVE(make_cstp_connection);
+	RESOLVE(setup_tun_device);
+	RESOLVE(get_ip_info);
+	RESOLVE(get_ifname);
+	RESOLVE(mainloop);
 #undef RESOLVE
 
 	if (p_init_ssl() != 0) {
@@ -162,8 +134,8 @@ static int oc_set_cookie(struct openconnect_info *v, const char *c) { return p_s
 static int oc_disable_dtls(struct openconnect_info *v) { return p_disable_dtls(v); }
 static int oc_setup_dtls(struct openconnect_info *v, int attempt_period) { return p_setup_dtls(v, attempt_period); }
 static SOCKET oc_setup_cmd_pipe(struct openconnect_info *v) { return p_setup_cmd_pipe(v); }
-static int oc_make_cstp(struct openconnect_info *v) { return p_make_cstp(v); }
-static int oc_setup_tun(struct openconnect_info *v, const char *ifname) { return p_setup_tun(v, NULL, ifname); }
+static int oc_make_cstp(struct openconnect_info *v) { return p_make_cstp_connection(v); }
+static int oc_setup_tun(struct openconnect_info *v, const char *ifname) { return p_setup_tun_device(v, NULL, ifname); }
 static const struct oc_ip_info *oc_ip_info(struct openconnect_info *v) {
 	const struct oc_ip_info *info = NULL;
 	if (p_get_ip_info(v, &info, NULL, NULL) != 0) {
@@ -176,7 +148,7 @@ static int oc_mainloop(struct openconnect_info *v) { return p_mainloop(v, 300, 1
 
 static void oc_cancel(SOCKET s) {
 	if (s != INVALID_SOCKET) {
-		char cmd = 'x'; // OC_CMD_CANCEL
+		char cmd = OC_CMD_CANCEL;
 		send(s, &cmd, 1, 0);
 	}
 }
@@ -269,7 +241,7 @@ var (
 
 //export goOCLog
 func goOCLog(handle C.uintptr_t, level C.int, msg *C.char) {
-	if level > 1 { // PRG_ERR=0, PRG_INFO=1
+	if level > C.PRG_INFO {
 		return
 	}
 	h := cgo.Handle(handle)
@@ -627,7 +599,7 @@ func callCString(s string, fn func(*C.char) C.int) C.int {
 }
 
 func configureOpenConnect(vpninfo *C.struct_openconnect_info, proto Protocol, serverURL, formattedCookie string, tlsOnly bool) error {
-	C.oc_set_loglevel(vpninfo, 1) // PRG_INFO
+	C.oc_set_loglevel(vpninfo, C.PRG_INFO)
 
 	if rc := callCString(proto.ID, func(cs *C.char) C.int { return C.oc_set_protocol(vpninfo, cs) }); rc != 0 {
 		return fmt.Errorf("openconnect_set_protocol(%s) failed (%d)", proto.ID, int(rc))

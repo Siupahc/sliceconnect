@@ -4,6 +4,7 @@
 #     compiled with MSYS2 UCRT64, plus every non-system DLL it depends on;
 #   - wintun.dll from the pinned official Wintun release.
 # License files go to bin/licenses/ and the exact versions to bin/RUNTIME-VERSIONS.txt.
+# Also refreshes the vendored internal/vpn/openconnect.h from the same release.
 #
 # Run from an MSYS2 UCRT64 shell (CI: msys2/setup-msys2 with msystem UCRT64). Needs:
 #   make tar gnupg git unzip mingw-w64-ucrt-x86_64-{gcc,pkgconf,gnutls,libxml2,zlib,lz4,ntldd}
@@ -104,8 +105,16 @@ fi
 	make -j"$(nproc)" libopenconnect.la
 )
 
-log "Checking ABI assumptions against openconnect.h"
-gcc -std=gnu11 -Wall -Werror -fsyntax-only -I"$src" "$repo_root/scripts/abi-check.c"
+# The Go code types every libopenconnect call through this header, so keep the vendored copy
+# identical to the release we ship: a signature change then fails the Go build.
+vendored_header="$repo_root/internal/vpn/openconnect.h"
+hash_of() { [[ -f "$1" ]] && sha256sum <"$1" | cut -d' ' -f1; } # no cmp in base MSYS2
+if [[ "$(hash_of "$src/openconnect.h")" == "$(hash_of "$vendored_header" || true)" ]]; then
+	log "internal/vpn/openconnect.h already matches openconnect $version"
+else
+	cp "$src/openconnect.h" "$vendored_header"
+	log "Updated internal/vpn/openconnect.h to openconnect $version (commit it)"
+fi
 
 # --- Collect DLLs -----------------------------------------------------------------------
 log "Collecting runtime DLLs into bin/"
