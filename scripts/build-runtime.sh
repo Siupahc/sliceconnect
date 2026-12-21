@@ -4,7 +4,8 @@
 #     compiled with MSYS2 UCRT64, plus every non-system DLL it depends on;
 #   - wintun.dll from the pinned official Wintun release.
 # License files go to bin/licenses/ and the exact versions to bin/RUNTIME-VERSIONS.txt.
-# Also refreshes the vendored internal/vpn/openconnect.h from the same release.
+# Also refreshes the vendored internal/vpn/openconnect.h from the same release (skipped when
+# RUNTIME_BIN_DIR is set, so side builds never touch the source tree).
 #
 # Run from an MSYS2 UCRT64 shell (CI: msys2/setup-msys2 with msystem UCRT64). Needs:
 #   make tar gnupg git unzip mingw-w64-ucrt-x86_64-{gcc,pkgconf,gnutls,libxml2,zlib,lz4,ntldd}
@@ -105,17 +106,6 @@ fi
 	make -j"$(nproc)" libopenconnect.la
 )
 
-# The Go code types every libopenconnect call through this header, so keep the vendored copy
-# identical to the release we ship: a signature change then fails the Go build.
-vendored_header="$repo_root/internal/vpn/openconnect.h"
-hash_of() { [[ -f "$1" ]] && sha256sum <"$1" | cut -d' ' -f1; } # no cmp in base MSYS2
-if [[ "$(hash_of "$src/openconnect.h")" == "$(hash_of "$vendored_header" || true)" ]]; then
-	log "internal/vpn/openconnect.h already matches openconnect $version"
-else
-	cp "$src/openconnect.h" "$vendored_header"
-	log "Updated internal/vpn/openconnect.h to openconnect $version (commit it)"
-fi
-
 # --- Collect DLLs -----------------------------------------------------------------------
 log "Collecting runtime DLLs into bin/"
 mkdir -p "$bin_dir"
@@ -190,6 +180,26 @@ C
 gcc -municode -static -o "$work/loadtest.exe" "$work/loadtest.c"
 PATH="/c/Windows/System32:/c/Windows" "$work/loadtest.exe" "$(cygpath -wa "$bin_dir/libopenconnect-5.dll")" ||
 	die "libopenconnect-5.dll failed to load from $bin_dir (missing dependency?)"
+
+# --- Vendored header --------------------------------------------------------------------
+# The Go code types every libopenconnect call through internal/vpn/openconnect.h, so keep it
+# identical to the release we ship: an incompatible API change then fails the Go build. Done
+# only after the DLL passed the smoke test, and never for a side build into RUNTIME_BIN_DIR.
+vendored_header="$repo_root/internal/vpn/openconnect.h"
+[[ -f "$src/openconnect.h" ]] || die "openconnect.h not found in $src"
+src_hash="$(sha256sum <"$src/openconnect.h" | cut -d' ' -f1)" # no cmp in base MSYS2
+vendored_hash=""
+if [[ -f "$vendored_header" ]]; then
+	vendored_hash="$(sha256sum <"$vendored_header" | cut -d' ' -f1)"
+fi
+if [[ "$src_hash" == "$vendored_hash" ]]; then
+	log "internal/vpn/openconnect.h already matches openconnect $version"
+elif [[ -n "${RUNTIME_BIN_DIR:-}" ]]; then
+	log "warning: internal/vpn/openconnect.h differs from openconnect $version; not updated because RUNTIME_BIN_DIR is set"
+else
+	cp "$src/openconnect.h" "$vendored_header"
+	log "Updated internal/vpn/openconnect.h to openconnect $version (commit it)"
+fi
 
 # --- Manifest ---------------------------------------------------------------------------
 {

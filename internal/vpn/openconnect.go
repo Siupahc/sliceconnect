@@ -11,10 +11,11 @@ package vpn
 #include <stdint.h>
 #include <stdlib.h>
 
-// Official header, vendored next to this file and refreshed by scripts/build-runtime.sh from the
-// release it builds. libopenconnect-5.dll is still loaded at runtime (it lives in bin/,
-// which the Windows loader would not search), so we only use the header for types: the
-// declared functions are never linked, just used with __typeof__ to type the pointers.
+// Official header (LGPL-2.1, see COPYING.LGPL), vendored next to this file and refreshed by
+// scripts/build-runtime.sh from the release it builds. libopenconnect-5.dll is still loaded
+// at runtime (it lives in bin/, which the Windows loader would not search), so the header is
+// only used for types: its functions are never linked, just used with __typeof__ to type
+// the pointers resolved through GetProcAddress.
 #include "openconnect.h"
 
 _Static_assert(OPENCONNECT_API_VERSION_MAJOR == 5, "header does not match libopenconnect-5.dll");
@@ -54,7 +55,7 @@ static void oc_progress_cb(void *privdata, int level, const char *fmt, ...) {
 static int oc_validate_cert_cb(void *privdata, const char *reason) {
 	char buf[512];
 	snprintf(buf, sizeof(buf), "TLS certificate rejected: %s", reason ? reason : "untrusted");
-	goOCLog((uintptr_t)privdata, 0, buf);
+	goOCLog((uintptr_t)privdata, PRG_ERR, buf);
 	return -1;
 }
 
@@ -94,9 +95,10 @@ static int oc_load(const wchar_t *wintunPath, const wchar_t *dllPath, DWORD *win
 		return OC_LOAD_OPENCONNECT;
 	}
 
-#define RESOLVE(name) \
+#define RESOLVE(name) do { \
 	p_##name = (__typeof__(p_##name))(void *)GetProcAddress(oc_dll, "openconnect_" #name); \
-	if (!p_##name) { FreeLibrary(oc_dll); oc_dll = NULL; return OC_LOAD_SYMBOL; }
+	if (!p_##name) { FreeLibrary(oc_dll); oc_dll = NULL; return OC_LOAD_SYMBOL; } \
+} while (0)
 
 	RESOLVE(init_ssl);
 	RESOLVE(vpninfo_new);

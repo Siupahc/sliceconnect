@@ -51,4 +51,4 @@ SliceConnect is provided as-is, without warranty of any kind. Using a third-part
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Release archives redistribute OpenConnect and dependency DLLs (LGPL-2.1 and others; see `bin/licenses/` and `bin/RUNTIME-VERSIONS.txt`) and prebuilt `wintun.dll` (Wintun binary license, [wintun.net](https://www.wintun.net/)).
+MIT, see [LICENSE](LICENSE). `internal/vpn/openconnect.h` is vendored unmodified from OpenConnect under LGPL-2.1 (see `internal/vpn/COPYING.LGPL`). Release archives redistribute OpenConnect and dependency DLLs (LGPL-2.1 and others; see `bin/licenses/` and `bin/RUNTIME-VERSIONS.txt`) and prebuilt `wintun.dll` (Wintun binary license, [wintun.net](https://www.wintun.net/)).
